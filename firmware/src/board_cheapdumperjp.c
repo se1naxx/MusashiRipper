@@ -88,6 +88,8 @@ void hal_gb_idle(void) {
     data_in();
 }
 
+void hal_gb_power(int on) { (void)on; }   /* この基板は 5 V だけ（切り替えられない） */
+
 uint8_t hal_gb_read(uint16_t a) {
     addr_out(a);
     PORTH &= (uint8_t)~(1 << PIN_RD);

@@ -18,6 +18,9 @@
 #endif
 #define MR_FRAME (MRP1_HEAD + MR_PAYLOAD + 2u)
 
+/* GB を選んだあと、この時間なにも来なければ、カートを安全な電圧（3.3 V）に戻す */
+#define MR_IDLE_OFF_MS 3000u
+
 /* 受け取り中の枠 */
 static uint8_t  rx[MR_FRAME];
 static uint16_t rxLen;      /* 組み立て済みのバイト数 */
@@ -29,15 +32,27 @@ static uint8_t  tx[MR_FRAME];
 static uint16_t txLen;
 static uint8_t  lastSeq, lastCmd;   /* lastSeq 0 = 覚えていない */
 
-static uint8_t  selected;           /* SELECT された機種（0 = まだ） */
+static uint8_t  selected;           /* SELECT された機種（0 = まだ）。GB のときだけカートは 5 V */
+static uint32_t lastCmdMs;          /* 最後に PC から枠が届いた時刻 */
 
 static uint16_t rd16(const uint8_t *p) { return (uint16_t)(p[0] | (uint16_t)p[1] << 8); }
 static uint32_t rd32(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
 static void wr16(uint8_t *p, uint16_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); }
 static void wr32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24); }
 
+/* 選んだ機種をやめて、カートを安全な電圧（3.3 V）に戻す。
+   カートのレジスタを戻す（gb_abort）のは、まだ 5 V のうちに済ませる。 */
+static void power_off(void) {
+    if (selected == MRP1_SYS_GB) gb_abort();
+    hal_gb_power(0);
+    selected = 0;
+    gb_cart.valid = 0;
+}
+
 void mrp1_init(void) {
-    rxLen = 0; rxNeed = 0; txLen = 0; lastSeq = 0; lastCmd = 0; selected = 0;
+    rxLen = 0; rxNeed = 0; txLen = 0; lastSeq = 0; lastCmd = 0; selected = 0; lastCmdMs = 0;
+    gb_cart.valid = 0;
+    hal_gb_power(0);   /* 起動したら、まず安全な電圧 */
 }
 
 /* 答えの枠を tx に作って送る。payload は tx + MRP1_HEAD に置いてあること。 */
@@ -59,6 +74,7 @@ static void handle(uint8_t seq, uint8_t cmd, const uint8_t *p, uint16_t n) {
     switch (cmd) {
     case MRP1_HELLO: {
         static const char name[] = MR_FW_NAME;
+        power_off();   /* つなぎ直し：前の続きは使わない */
         o[1] = MRP1_PROTO_VERSION; o[2] = MR_FW_MAJOR; o[3] = MR_FW_MINOR; o[4] = MR_FW_PATCH;
         o[5] = hal_board_id(); o[6] = hal_systems(); wr16(o + 7, MR_BLOCK);
         olen = 9;
@@ -68,8 +84,11 @@ static void handle(uint8_t seq, uint8_t cmd, const uint8_t *p, uint16_t n) {
     case MRP1_SELECT:
         if (n != 1) { st = MRP1_E_FORMAT; break; }
         if (p[0] >= 8 || !(hal_systems() & (1u << p[0]))) { st = MRP1_E_UNSUPPORTED; break; }
-        gb_abort();
-        selected = p[0];
+        if (p[0] != MRP1_SYS_GB) { power_off(); selected = p[0]; break; }
+        /* GB：ここで初めて 5 V にする。PC は、GBA のカートではないことを人に確かめてから送る */
+        if (selected == MRP1_SYS_GB) gb_abort();
+        else { if (selected) power_off(); hal_gb_power(1); }
+        selected = MRP1_SYS_GB;
         gb_cart.valid = 0;
         break;
     case MRP1_CART_INFO:
@@ -113,9 +132,9 @@ static void handle(uint8_t seq, uint8_t cmd, const uint8_t *p, uint16_t n) {
         wr16(o + 1, bad); olen = 3;
         break;
     }
-    case MRP1_ABORT:
+    case MRP1_ABORT:   /* やめる、または終わり：カートを安全な状態と電圧に戻す。続けるには SELECT から */
         if (n != 0) { st = MRP1_E_FORMAT; break; }
-        gb_abort();
+        power_off();
         break;
     default:
         st = MRP1_E_UNKNOWN;
@@ -132,6 +151,7 @@ static void frame_done(void) {
     if (mrp1_crc16(rx + 2, 4u + plen, 0xFFFF) != crc) return;   /* 黙って捨てる */
     uint8_t seq = rx[2], cmd = rx[3];
     if (seq == 0 || (cmd & MRP1_REPLY)) return;                  /* PC からの枠ではない */
+    lastCmdMs = rxLastMs;
     if (seq == lastSeq && cmd == lastCmd && txLen) {             /* 送り直し：同じ答えを返す */
         hal_uart_write(tx, txLen);
         return;
@@ -178,4 +198,5 @@ void mrp1_feed(uint8_t b, uint32_t nowMs) {
 
 void mrp1_tick(uint32_t nowMs) {
     if (rxLen && nowMs - rxLastMs > MRP1_FRAME_GAP_MS) { rxLen = 0; rxNeed = 0; }
+    if (selected && nowMs - lastCmdMs > MR_IDLE_OFF_MS) power_off();   /* 放っておかれたら 3.3 V に */
 }
