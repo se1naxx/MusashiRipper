@@ -312,6 +312,7 @@ static void t_protocol(void) {
     /* seq は 1〜255 を回り、0 を使わない */
     for (int i = 0; i < 300; i++) mrp1c_call(&C, MRP1_ABORT, 0, 0, 500);
     CHECK(C.seq >= 1, "seq は 0 にならない");
+    mrp1c_select(&C, MRP1_SYS_GB);   /* ABORT で終わったので、選び直す */
     rc = mrp1c_gb_info(&C, &gi);
     CHECK(rc == 0, "seq が一周しても通る");
 }
@@ -322,6 +323,49 @@ static void t_unsupported(void) {
     Mrp1GbInfo gi;
     CHECK(mrp1c_gb_info(&C, &gi) == 0 && gi.mapper == MRP1_GB_UNSUPPORTED, "HuC1 は見分けるが未対応");
     CHECK(mrp1c_read(&C, MRP1_SPACE_ROM, 0, 16, buf, 0) == MRP1_E_UNSUPPORTED, "未対応の ROM は読まない");
+}
+
+/* カートの電圧：普段は 3.3 V。GB を選んだときだけ 5 V、終わったら 3.3 V（チビの安全の決まり） */
+static void t_power(void) {
+    fk_make_rom(FK_MBC5, 0x1B, 0x05, 0x02, "POWER");
+    Mrp1GbInfo gi;
+    fk_vcc5 = 1;                 /* 前のテストの状態がどうでも */
+    connect();
+    CHECK(fk_vcc5 == 0, "起動したら 3.3 V");
+    CHECK(mrp1c_hello(&C, 0) == 0 && fk_vcc5 == 0, "HELLO では 3.3 V のまま");
+    int v0 = fk_power_violations;
+    CHECK(mrp1c_gb_info(&C, &gi) == MRP1_E_ORDER && fk_vcc5 == 0, "選ぶ前の CART_INFO は順番違い、3.3 V のまま");
+    CHECK(mrp1c_read(&C, MRP1_SPACE_ROM, 0, 16, buf, 0) == MRP1_E_ORDER, "選ぶ前の READ は順番違い");
+    CHECK(fk_power_violations == v0, "選ぶ前はカートに触らない");
+
+    int ons = fk_power_ons, offs = fk_power_offs;
+    CHECK(mrp1c_select(&C, MRP1_SYS_GB) == 0 && fk_vcc5 == 1 && fk_power_ons == ons + 1, "GB を選ぶと 5 V");
+    CHECK(mrp1c_gb_info(&C, &gi) == 0 && mrp1c_read(&C, MRP1_SPACE_ROM, 0, 32768, buf, 0) == 0
+          && memcmp(buf, fk.rom, 32768) == 0, "5 V で読める");
+    CHECK(mrp1c_select(&C, MRP1_SYS_GB) == 0 && fk_vcc5 == 1 && fk_power_offs == offs, "選び直しても 5 V のまま（切らない）");
+
+    CHECK(mrp1c_abort(&C) == 0 && fk_vcc5 == 0 && fk_power_offs == offs + 1, "ABORT（終わり）で 3.3 V");
+    CHECK(!fk.ramEn && fk.bank1 == 1, "3.3 V にする前に、カートを安全な状態に戻した");
+    CHECK(mrp1c_gb_info(&C, &gi) == MRP1_E_ORDER && fk_vcc5 == 0, "ABORT のあとは選び直すまで触らない");
+
+    mrp1c_select(&C, MRP1_SYS_GB);
+    CHECK(fk_vcc5 == 1, "もう一度選ぶと 5 V");
+    fk_now_ms += 2500; mrp1_tick(fk_now_ms);
+    CHECK(fk_vcc5 == 1, "2.5 秒ではまだ 5 V");
+    CHECK(mrp1c_gb_info(&C, &gi) == 0, "続けて使える");
+    fk_now_ms += 3100; mrp1_tick(fk_now_ms);
+    CHECK(fk_vcc5 == 0, "3 秒なにも来なければ 3.3 V");
+    CHECK(mrp1c_read(&C, MRP1_SPACE_ROM, 0, 16, buf, 0) == MRP1_E_ORDER, "放っておかれたあとは選び直しが要る");
+
+    mrp1c_select(&C, MRP1_SYS_GB);
+    connect();                   /* PC がつなぎ直した（mrp1_init は呼ばない形も試す） */
+    CHECK(fk_vcc5 == 0, "初期化で 3.3 V");
+    mrp1c_hello(&C, 0); mrp1c_select(&C, MRP1_SYS_GB);
+    C.seq = 0;                   /* 新しい PC 側：HELLO で前の続きをやめる */
+    CHECK(mrp1c_hello(&C, 0) == 0 && fk_vcc5 == 0, "つなぎ直しの HELLO で 3.3 V");
+
+    CHECK(mrp1c_call(&C, MRP1_SELECT, (const uint8_t[]){ MRP1_SYS_FC }, 1, 500) == MRP1_E_UNSUPPORTED && fk_vcc5 == 0,
+          "対応していない機種では 5 V にしない");
 }
 
 int main(void) {
@@ -335,6 +379,8 @@ int main(void) {
     t_session_order();
     t_protocol();
     t_unsupported();
+    t_power();
+    CHECK(fk_power_violations == 0, "全部のテストで、5 V でないのにカートに触ったことはない（%d 回）", fk_power_violations);
     printf("%d 項目 OK、%d 項目 NG\n", npass, nfail);
     return nfail ? 1 : 0;
 }

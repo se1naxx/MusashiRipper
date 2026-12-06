@@ -66,6 +66,7 @@
 /* 基板（HELLO の board id） */
 #define MRP1_BOARD_FAKE         0
 #define MRP1_BOARD_CHEAPDUMPERJP 1
+#define MRP1_BOARD_GBXCART13    2   /* GBxCart RW v1.3（チビ） */
 
 /* GB の見分けた基板（CART_INFO） */
 #define MRP1_GB_NONE   0   /* ROM のみ（RAM つきを含む） */

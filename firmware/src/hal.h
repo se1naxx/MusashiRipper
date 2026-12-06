@@ -3,6 +3,7 @@
  * MusashiRipper: MusashiGB の吸い出し機ファームウェア */
 /* hal.h — ハードウェア層。基板（リーダー）ごとにこの関数を用意する。
  *   board_cheapdumperjp.c：CheapDumperJP 基板（Arduino Mega 2560）
+ *   board_gbxcart13.c    ：GBxCart RW v1.3（ATmega8515L、チビ）
  *   test/fake_cart.c     ：PC 上のテスト用の偽のカート
  * カート層（gb.c）と通信層（mrp1.c）は、この関数だけを使う。
  */
@@ -11,6 +12,10 @@
 #include <stdint.h>
 
 /* --- ゲームボーイのスロット --- */
+/* カートの電圧。on=1：GB の電圧（5 V）、on=0：安全な電圧（3.3 V）。
+   通信層は、PC から GB を選ばれたときだけ 1 にして、終わったら 0 に戻す。
+   電圧を切り替えられない基板（CheapDumperJP は 5 V だけ）は、何もしない。 */
+void    hal_gb_power(int on);
 void    hal_gb_idle(void);                       /* /RD・/WR・/CS を HIGH、データ線を入力に */
 uint8_t hal_gb_read(uint16_t addr);              /* /CS HIGH のまま /RD を下げて読む（0000-7FFF） */
 void    hal_gb_write(uint16_t addr, uint8_t v);  /* /CS HIGH のまま /WR を下げて書く（MBC のレジスタ） */

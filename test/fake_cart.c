@@ -12,6 +12,7 @@ FakeCart fk;
 uint32_t fk_now_ms;
 uint8_t fk_uart[1 << 22]; uint32_t fk_uart_len;
 int fk_drop_replies;
+int fk_vcc5, fk_power_ons, fk_power_offs, fk_power_violations;
 
 void fk_reset(void) {
     uint8_t *rom = fk.rom;
@@ -83,7 +84,14 @@ static uint32_t rom_bank_lo(void) {   /* 0000-3FFF のバンク */
 
 void hal_gb_idle(void) {}
 
+void hal_gb_power(int on) {
+    if (on && !fk_vcc5) fk_power_ons++;
+    if (!on && fk_vcc5) fk_power_offs++;
+    fk_vcc5 = on ? 1 : 0;
+}
+
 uint8_t hal_gb_read(uint16_t a) {
+    if (!fk_vcc5) fk_power_violations++;
     if (!fk.present) return 0xFF;
     if (a >= 0x8000) { fk.csMisuse++; return 0xFF; }
     uint32_t b = a < 0x4000 ? rom_bank_lo() : rom_bank_hi();
@@ -94,6 +102,7 @@ uint8_t hal_gb_read(uint16_t a) {
 static void mbc7_ee_clock(void);
 
 void hal_gb_write(uint16_t a, uint8_t v) {
+    if (!fk_vcc5) fk_power_violations++;
     if (!fk.present) return;
     if (a >= 0x8000) { fk.csMisuse++; return; }
     switch (fk.kind) {
@@ -147,6 +156,7 @@ static uint8_t *ram_ptr(uint16_t a) {
 }
 
 uint8_t hal_gb_read_ram(uint16_t a) {
+    if (!fk_vcc5) fk_power_violations++;
     if (!fk.present) return 0xFF;
     if (a < 0xA000 || a >= 0xC000) return 0xFF;
     if (fk.kind == FK_MBC7) {
@@ -169,6 +179,7 @@ uint8_t hal_gb_read_ram(uint16_t a) {
 }
 
 void hal_gb_write_ram(uint16_t a, uint8_t v) {
+    if (!fk_vcc5) fk_power_violations++;
     if (!fk.present) return;
     if (a < 0xA000 || a >= 0xC000) return;
     if (fk.kind == FK_MBC7) {

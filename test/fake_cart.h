@@ -36,7 +36,11 @@ typedef struct FakeCart {
 extern FakeCart fk;
 extern uint32_t fk_now_ms;   /* 偽の時計 */
 extern uint8_t fk_uart[1 << 22]; extern uint32_t fk_uart_len;   /* 吸い出し機が送ったバイト */
-extern int fk_drop_replies;  /* >0 ならこの数だけ吸い出し機の答えを捨てる（届かなかった） */
+extern int fk_drop_replies;
+/* カートの電圧（基板の状態なので、カートを替えても残る） */
+extern int fk_vcc5;              /* 1 = 5 V、0 = 3.3 V */
+extern int fk_power_ons, fk_power_offs;   /* 3.3→5 V、5→3.3 V に切り替えた回数 */
+extern int fk_power_violations;  /* 5 V でないのにカートのバスを動かした回数（0 でなければいけない） */  /* >0 ならこの数だけ吸い出し機の答えを捨てる（届かなかった） */
 
 void fk_reset(void);
 void fk_make_rom(int kind, uint8_t type, uint8_t romCode, uint8_t ramCode, const char *title);
