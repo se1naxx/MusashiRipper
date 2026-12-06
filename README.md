@@ -21,7 +21,7 @@ HuC1・HuC3・TAMA5・MMM01 は第 2 段、FC・SFC・MD は第 3 段の予定�
 
 MusashiRipper は、CheapDumperJP の基板を使います。基板の作り方は、CheapDumperJP の作者 PepperCat さんの記事を見てください。
 
-- [自作カートリッジダンパー（山猫村）](https://yamanekovillage.com/articles/dumper/)
+- [PepperCat さんの作り方の記事（yamanekovillage.com）](https://yamanekovillage.com/articles/dumper/)
 - 基板の設計ファイル：[PepperCat-YamanekoVillage/CheapDumperJP](https://github.com/PepperCat-YamanekoVillage/CheapDumperJP) の `hardware/`
 
 ### 必ず守ること（カートを壊さないために）
