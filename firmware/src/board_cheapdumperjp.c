@@ -18,7 +18,7 @@
  *   /RD                 D9      PH6
  *   ランプ D1           D38     PD7   （LOW で光る）
  *
- * avr-libc だけを使う（Arduino のライブラリは使わない）。USART0 は 1,000,000 baud（U2X、UBRR=1、誤差 0%）。
+ * avr-libc だけを使う（Arduino のライブラリは使わない）。USART0 は MRP1_BAUD（500,000 baud、U2X、UBRR=3、誤差 0%）。
  */
 #ifndef F_CPU
 #define F_CPU 16000000UL
@@ -147,8 +147,8 @@ static void board_init(void) {
     DDRD |= (1 << PD7); PORTD |= (1 << PD7);
     /* Timer0：CTC、64 分周、250 回で 1 ms */
     TCCR0A = (1 << WGM01); TCCR0B = (1 << CS01) | (1 << CS00); OCR0A = 249; TIMSK0 = (1 << OCIE0A);
-    /* USART0：1,000,000 baud、8N1 */
-    UCSR0A = (1 << U2X0); UBRR0 = 1;
+    /* USART0：MRP1_BAUD、8N1 */
+    UCSR0A = (1 << U2X0); UBRR0 = (uint16_t)(F_CPU / 8UL / MRP1_BAUD - 1UL);
     UCSR0C = (1 << UCSZ01) | (1 << UCSZ00);
     UCSR0B = (1 << RXEN0) | (1 << TXEN0) | (1 << RXCIE0);
 }

@@ -34,8 +34,9 @@
 #ifndef GBX13_VSEL_5V
 #define GBX13_VSEL_5V 1      /* 仮：PD2 をこの値（1 = HIGH）にすると 5 V。テスターで測って確かめる */
 #endif
+#include "mrp1_defs.h"
 #ifndef GBX13_BAUD
-#define GBX13_BAUD 1000000UL /* 通信の速さ。USB 変換チップが合わない本体は下げられるようにしておく */
+#define GBX13_BAUD MRP1_BAUD /* 通信の速さ（MRP1 の決まり：500,000） */
 #endif
 #ifndef MR_CHIBI
 #error "GBxCart RW v1.3 は RAM が 512 バイト：-DMR_CHIBI で作ること"
