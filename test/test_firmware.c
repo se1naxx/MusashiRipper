@@ -1,0 +1,331 @@
+/* SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 KuroiLoliko (MusashiGBProject)
+ * MusashiRipper: MusashiGB の吸い出し機ファームウェア */
+/* test_firmware.c — ファームウェア（通信層＋カート層）を、偽のカートと PC 側（mrp1_client）でつないで試す。
+ * 実機も ROM も要らない。時計は偽物（待つと進む）なので一瞬で終わる。 */
+#include "fake_cart.h"
+#include "../firmware/src/mrp1.h"
+#include "../firmware/src/mrp1_defs.h"
+#include "../firmware/src/gb.h"
+#include "../host/mrp1_client.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static int npass, nfail;
+#define CHECK(c, ...) do { if (c) npass++; else { nfail++; printf("  NG %s:%d: ", __func__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
+
+/* ---- PC と吸い出し機のあいだ ---- */
+static uint32_t uartPos;
+static uint32_t bootUntil;     /* この時刻までは吸い出し機が起動中（届いたバイトを聞いていない） */
+static int corruptNext;        /* 次に PC が送る枠の中身を 1 バイト壊す */
+static int garbageNext;        /* 次に PC が送る枠の前にゴミを付ける */
+static int splitWrites;        /* 1 バイトずつ、時間をあけずに届ける */
+
+static int io_write(void *u, const uint8_t *p, uint32_t n) {
+    (void)u;
+    if (garbageNext) {
+        garbageNext = 0;
+        static const uint8_t junk[] = { 0x00, 'M', 0x11, 'M', 'R', 0xFF, 0xAA, 0x10 };
+        for (uint32_t i = 0; i < sizeof junk; i++) if (fk_now_ms >= bootUntil) mrp1_feed(junk[i], fk_now_ms);
+    }
+    for (uint32_t i = 0; i < n; i++) {
+        uint8_t b = p[i];
+        if (corruptNext && i == 7) { b ^= 0x40; corruptNext = 0; }
+        if (fk_now_ms >= bootUntil) mrp1_feed(b, fk_now_ms);
+        (void)splitWrites;
+    }
+    return 0;
+}
+static int io_read(void *u, uint8_t *p, uint32_t cap, uint32_t waitMs) {
+    (void)u;
+    if (uartPos >= fk_uart_len) {
+        fk_now_ms += waitMs ? waitMs : 1;
+        mrp1_tick(fk_now_ms);
+        return 0;
+    }
+    uint32_t n = fk_uart_len - uartPos; if (n > cap) n = cap;
+    memcpy(p, fk_uart + uartPos, n); uartPos += n;
+    if (uartPos == fk_uart_len) { uartPos = 0; fk_uart_len = 0; }
+    return (int)n;
+}
+static uint64_t io_now(void *u) { (void)u; return fk_now_ms; }
+
+static Mrp1Client C;
+static void connect(void) {
+    Mrp1Io io = { 0, io_write, io_read, io_now };
+    mrp1_init();
+    mrp1c_init(&C, &io);
+    uartPos = 0; fk_uart_len = 0; fk_drop_replies = 0; corruptNext = 0; garbageNext = 0; bootUntil = 0;
+}
+static void connect_gb(void) {
+    connect();
+    int rc = mrp1c_hello(&C, 0);
+    if (rc == 0) rc = mrp1c_select(&C, MRP1_SYS_GB);
+    if (rc) printf("  connect_gb failed %d\n", rc);
+}
+
+static uint8_t buf[8u << 20];
+
+/* ---------------------------------------------------------------- テスト */
+
+static void t_hello(void) {
+    fk_make_rom(FK_NONE, 0x00, 0, 0, "TETRIS");
+    connect();
+    fk_now_ms = 0;
+    bootUntil = 1500;   /* 起動に 1.5 秒かかる：その間の HELLO は聞こえない */
+    int rc = mrp1c_hello(&C, 0);
+    CHECK(rc == 0, "起動を待って HELLO が通る（%d）", rc);
+    CHECK(C.info.proto == 1 && C.info.maxBlock == MRP1_MAX_BLOCK, "proto %u maxBlock %u", C.info.proto, C.info.maxBlock);
+    CHECK(strcmp(C.info.name, "MusashiRipper") == 0, "名前 %s", C.info.name);
+    CHECK(C.info.systems == (1u << MRP1_SYS_GB), "対応機種のビット");
+    CHECK(fk_now_ms >= 1500 && fk_now_ms < 2000, "送り直しで起動直後に通る（%u ms）", fk_now_ms);
+
+    connect();
+    bootUntil = 999999;   /* 答えない機械（古いファームウェアなど） */
+    uint32_t t0 = fk_now_ms;
+    rc = mrp1c_hello(&C, 0);
+    CHECK(rc == MRP1C_E_TIMEOUT, "答えがなければ 3 秒で時間切れ（%d）", rc);
+    CHECK(fk_now_ms - t0 >= 3000 && fk_now_ms - t0 < 3600, "3 秒で戻る（%u）", fk_now_ms - t0);
+}
+
+static void t_order(void) {
+    fk_make_rom(FK_NONE, 0x00, 0, 0, "TETRIS");
+    connect();
+    mrp1c_hello(&C, 0);
+    Mrp1GbInfo gi;
+    CHECK(mrp1c_gb_info(&C, &gi) == MRP1_E_ORDER, "SELECT の前の CART_INFO は順番違い");
+    CHECK(mrp1c_select(&C, MRP1_SYS_FC) == MRP1_E_UNSUPPORTED, "対応していない機種");
+    CHECK(mrp1c_select(&C, 9) == MRP1_E_UNSUPPORTED, "ない機種");
+    CHECK(mrp1c_select(&C, MRP1_SYS_GB) == MRP1_OK, "GB を選ぶ");
+    CHECK(mrp1c_call(&C, 0x55, 0, 0, 500) == MRP1_E_UNKNOWN, "知らないコマンド");
+    uint8_t bad[3] = { 1, 2, 3 };
+    CHECK(mrp1c_call(&C, MRP1_READ, bad, 3, 500) == MRP1_E_FORMAT, "READ の長さが違う");
+    fk.present = 0;
+    CHECK(mrp1c_gb_info(&C, &gi) == MRP1_E_NO_CART, "カートがない");
+}
+
+typedef struct { const char *name; int kind; uint8_t type, romCode, ramCode, mapper; uint32_t saveSize; uint8_t flags; } Case;
+static const Case cases[] = {
+    { "ROM のみ（テトリス）",       FK_NONE,  0x00, 0x00, 0x00, MRP1_GB_NONE,  0,      0 },
+    { "ROM+RAM",                     FK_NONE,  0x09, 0x00, 0x02, MRP1_GB_NONE,  8192,   MRP1_GBF_BATTERY },
+    { "MBC1 512 KB",                 FK_MBC1,  0x03, 0x04, 0x03, MRP1_GB_MBC1,  32768,  MRP1_GBF_BATTERY },
+    { "MBC1 1 MB（0x20/0x40/0x60）", FK_MBC1,  0x01, 0x05, 0x00, MRP1_GB_MBC1,  0,      0 },
+    { "MBC1 2 MB",                   FK_MBC1,  0x03, 0x06, 0x02, MRP1_GB_MBC1,  8192,   MRP1_GBF_BATTERY },
+    { "MBC1M（ボンバーマンコレクション）", FK_MBC1M, 0x01, 0x05, 0x00, MRP1_GB_MBC1M, 0, MRP1_GBF_MBC1M },
+    { "MBC2",                        FK_MBC2,  0x06, 0x03, 0x00, MRP1_GB_MBC2,  512,    MRP1_GBF_BATTERY },
+    { "MBC3＋時計",                  FK_MBC3,  0x10, 0x06, 0x03, MRP1_GB_MBC3,  32768,  MRP1_GBF_RTC | MRP1_GBF_BATTERY },
+    { "MBC30（クリスタル）",         FK_MBC30, 0x10, 0x06, 0x05, MRP1_GB_MBC30, 65536,  MRP1_GBF_RTC | MRP1_GBF_BATTERY },
+    { "MBC5 8 MB 128 KB",            FK_MBC5,  0x1B, 0x08, 0x04, MRP1_GB_MBC5,  131072, MRP1_GBF_BATTERY },
+    { "MBC5＋振動（ピンボール）",    FK_MBC5,  0x1E, 0x05, 0x02, MRP1_GB_MBC5,  8192,   MRP1_GBF_RUMBLE | MRP1_GBF_BATTERY },
+    { "MBC7（コロコロカービィ）",    FK_MBC7,  0x22, 0x05, 0x00, MRP1_GB_MBC7,  256,    MRP1_GBF_BATTERY },
+};
+
+static void expected_save(uint8_t *out) {
+    if (fk.kind == FK_MBC7) { for (int i = 0; i < 128; i++) { out[2 * i] = (uint8_t)fk.ee[i]; out[2 * i + 1] = (uint8_t)(fk.ee[i] >> 8); } return; }
+    for (uint32_t i = 0; i < fk.ramSize; i++) out[i] = fk.kind == FK_MBC2 ? (uint8_t)(0xF0 | fk.ram[i]) : fk.ram[i];
+}
+
+static void t_carts(void) {
+    static uint8_t exp[131072], data[131072];
+    for (unsigned ci = 0; ci < sizeof cases / sizeof cases[0]; ci++) {
+        const Case *k = &cases[ci];
+        fk_make_rom(k->kind, k->type, k->romCode, k->ramCode, "GAME");
+        connect_gb();
+        Mrp1GbInfo gi;
+        int rc = mrp1c_gb_info(&C, &gi);
+        CHECK(rc == 0, "%s：CART_INFO %d", k->name, rc);
+        CHECK(gi.mapper == k->mapper, "%s：基板 %u（期待 %u）", k->name, gi.mapper, k->mapper);
+        CHECK(gi.romSize == fk.romSize, "%s：ROM %u", k->name, gi.romSize);
+        CHECK(gi.saveSize == k->saveSize, "%s：セーブ %u（期待 %u）", k->name, gi.saveSize, k->saveSize);
+        CHECK(gi.flags == k->flags, "%s：印 %02X（期待 %02X）", k->name, gi.flags, k->flags);
+        CHECK(memcmp(gi.header, fk.rom + 0x100, 80) == 0, "%s：ヘッダー", k->name);
+
+        rc = mrp1c_read(&C, MRP1_SPACE_ROM, 0, gi.romSize, buf, 0);
+        CHECK(rc == 0 && memcmp(buf, fk.rom, gi.romSize) == 0, "%s：ROM が 1 バイトも違わない（%d）", k->name, rc);
+        rc = mrp1c_read(&C, MRP1_SPACE_ROM, gi.romSize - 10, 20, buf, 0);
+        CHECK(rc == MRP1_E_RANGE, "%s：ROM の外は範囲外（%d）", k->name, rc);
+
+        if (k->saveSize) {
+            expected_save(exp);
+            rc = mrp1c_read(&C, MRP1_SPACE_SAVE, 0, k->saveSize, buf, 0);
+            CHECK(rc == 0 && memcmp(buf, exp, k->saveSize) == 0, "%s：セーブの吸い出し（%d）", k->name, rc);
+            CHECK(!fk.ramEn, "%s：吸い出しのあと RAM は閉じている", k->name);
+            /* 書き戻し：違う中身を書いて、吸い出し直して比べる */
+            for (uint32_t i = 0; i < k->saveSize; i++) data[i] = (uint8_t)(i * 37 + ci);
+            if (k->kind == FK_MBC2) for (uint32_t i = 0; i < 512; i++) data[i] |= 0xF0;
+            uint32_t bad = 99;
+            rc = mrp1c_write_save(&C, data, k->saveSize, &bad, 0);
+            CHECK(rc == 0 && bad == 0, "%s：書き戻し（%d、違い %u）", k->name, rc, bad);
+            rc = mrp1c_read(&C, MRP1_SPACE_SAVE, 0, k->saveSize, buf, 0);
+            CHECK(rc == 0 && memcmp(buf, data, k->saveSize) == 0, "%s：書き戻したものが読める", k->name);
+            CHECK(!fk.ramEn, "%s：書き戻しのあと RAM は閉じている", k->name);
+        } else {
+            rc = mrp1c_read(&C, MRP1_SPACE_SAVE, 0, 16, buf, 0);
+            CHECK(rc == MRP1_E_UNSUPPORTED, "%s：セーブなし（%d）", k->name, rc);
+        }
+        if (k->flags & MRP1_GBF_RUMBLE) CHECK(fk.motorOn == 0, "%s：振動のモーターを一度も動かさない", k->name);
+        CHECK(fk.csMisuse == 0, "%s：/CS を下げずに A000-BFFF を触っていない（%d）", k->name, fk.csMisuse);
+    }
+}
+
+static void t_mbc1_banks(void) {
+    /* 0x20・0x40・0x60 は 4000-7FFF からは読めない（0x21 などになる）ので、0000-3FFF から読む必要がある */
+    fk_make_rom(FK_MBC1, 0x01, 0x06, 0x00, "BIG");
+    connect_gb();
+    Mrp1GbInfo gi; mrp1c_gb_info(&C, &gi);
+    for (uint32_t b = 0x20; b <= 0x60; b += 0x20) {
+        int rc = mrp1c_read(&C, MRP1_SPACE_ROM, b * 0x4000, 256, buf, 0);
+        CHECK(rc == 0 && memcmp(buf, fk.rom + b * 0x4000, 256) == 0, "MBC1：バンク %02X", b);
+    }
+    int rc = mrp1c_read(&C, MRP1_SPACE_ROM, 0, 256, buf, 0);
+    CHECK(rc == 0 && memcmp(buf, fk.rom, 256) == 0, "MBC1：そのあとバンク 0 に戻る");
+    /* 1 MB のふつうの MBC1 を MBC1M と見間違えない */
+    fk_make_rom(FK_MBC1, 0x01, 0x05, 0x00, "PLAIN");
+    connect_gb();
+    mrp1c_gb_info(&C, &gi);
+    CHECK(gi.mapper == MRP1_GB_MBC1, "1 MB のふつうの MBC1 は MBC1 のまま");
+}
+
+static void t_rtc(void) {
+    fk_make_rom(FK_MBC30, 0x10, 0x06, 0x05, "CRYSTAL");
+    uint8_t live[5] = { 58, 51, 1, 0x01, 0x01 };
+    memcpy(fk.rtcLive, live, 5);
+    connect_gb();
+    Mrp1GbInfo gi; mrp1c_gb_info(&C, &gi);
+    fk.latchPrev = 1;   /* 前に誰かが 1 を書いたまま：0 を書かずに 1 を書いても写し取れない */
+    uint8_t r[5];
+    int rc = mrp1c_read(&C, MRP1_SPACE_RTC, 0, 5, r, 0);
+    CHECK(rc == 0 && memcmp(r, live, 5) == 0, "時計の 5 バイト（%d）：%u %u %u %u %u", rc, r[0], r[1], r[2], r[3], r[4]);
+    CHECK(fk.latches == 1, "0→1 で 1 回写し取る（%d）", fk.latches);
+    CHECK(!fk.ramEn && fk.ramBank == 0, "読んだあと時計とバンクを閉じる");
+    CHECK(fk.csMisuse == 0, "時計は /CS を下げて読む");
+    rc = mrp1c_read(&C, MRP1_SPACE_RTC, 3, 3, r, 0);
+    CHECK(rc == MRP1_E_RANGE, "時計の外は範囲外");
+    fk_make_rom(FK_MBC5, 0x1B, 0x05, 0x02, "NOCLOCK");
+    connect_gb(); mrp1c_gb_info(&C, &gi);
+    CHECK(mrp1c_read(&C, MRP1_SPACE_RTC, 0, 5, r, 0) == MRP1_E_UNSUPPORTED, "時計のないカート");
+}
+
+static void t_verify(void) {
+    static uint8_t data[32768];
+    fk_make_rom(FK_MBC1, 0x03, 0x04, 0x03, "STUCK");
+    fk.stuckBit = 3;
+    connect_gb();
+    Mrp1GbInfo gi; mrp1c_gb_info(&C, &gi);
+    for (uint32_t i = 0; i < 32768; i++) data[i] = 0xFF;
+    uint32_t bad = 0;
+    int rc = mrp1c_write_save(&C, data, 32768, &bad, 0);
+    CHECK(rc == MRP1_E_VERIFY && bad == 32768, "張り付いたビット：照合で違い（%d、%u）", rc, bad);
+
+    fk_make_rom(FK_MBC7, 0x22, 0x05, 0x00, "KIRBY");
+    fk.eeWriteProtect = 1;
+    connect_gb(); mrp1c_gb_info(&C, &gi);
+    for (int i = 0; i < 256; i++) data[i] = (uint8_t)i;
+    rc = mrp1c_write_save(&C, data, 256, &bad, 0);
+    CHECK(rc == MRP1_E_VERIFY && bad > 0, "書けない EEPROM：照合で違い（%d、%u）", rc, bad);
+}
+
+static void t_session_order(void) {
+    fk_make_rom(FK_MBC5, 0x1B, 0x05, 0x02, "ORDER");
+    connect_gb();
+    Mrp1GbInfo gi; mrp1c_gb_info(&C, &gi);
+    uint8_t p[16 + 5] = { MRP1_SPACE_SAVE, 0, 0, 0, 0 };
+    CHECK(mrp1c_call(&C, MRP1_WRITE, p, 21, 500) == MRP1_E_ORDER, "BEGIN なしの WRITE");
+    CHECK(mrp1c_call(&C, MRP1_COMMIT, 0, 0, 500) == MRP1_E_ORDER, "BEGIN なしの COMMIT");
+    uint8_t b[6] = { MRP1_SPACE_SAVE, MRP1_MODE_WRITE, 0x00, 0x10, 0, 0 };   /* 4096：大きさ違い */
+    CHECK(mrp1c_call(&C, MRP1_BEGIN, b, 6, 500) == MRP1_E_RANGE, "大きさの違う BEGIN");
+    b[2] = 0x00; b[3] = 0x20;                                              /* 8192 */
+    CHECK(mrp1c_call(&C, MRP1_BEGIN, b, 6, 500) == MRP1_OK, "BEGIN");
+    CHECK(fk.ramEn, "BEGIN で RAM を開く");
+    uint8_t r[7] = { MRP1_SPACE_SAVE, 0, 0, 0, 0, 16, 0 };
+    CHECK(mrp1c_call(&C, MRP1_READ, r, 7, 500) == MRP1_E_ORDER, "書く途中の READ は順番違い");
+    p[1] = 0x10;   /* 場所 16：飛ばした */
+    CHECK(mrp1c_call(&C, MRP1_WRITE, p, 21, 500) == MRP1_E_ORDER, "とびとびの WRITE");
+    p[1] = 0x00;
+    CHECK(mrp1c_call(&C, MRP1_WRITE, p, 21, 500) == MRP1_OK, "最初の WRITE");
+    CHECK(mrp1c_call(&C, MRP1_COMMIT, 0, 0, 500) == MRP1_E_ORDER, "全部書く前の COMMIT");
+    CHECK(!fk.ramEn, "途中の COMMIT はやめて RAM を閉じる");
+    CHECK(mrp1c_call(&C, MRP1_BEGIN, b, 6, 500) == MRP1_OK, "もう一度 BEGIN");
+    CHECK(mrp1c_abort(&C) == MRP1_OK, "ABORT");
+    CHECK(!fk.ramEn && fk.ramBank == 0 && fk.bank1 == 1 && fk.romHi == 0, "ABORT で安全な状態（RAM 閉、バンク 1 と 0）");
+    CHECK(mrp1c_call(&C, MRP1_WRITE, p, 21, 500) == MRP1_E_ORDER, "ABORT のあとの WRITE");
+}
+
+static void t_protocol(void) {
+    static uint8_t data[8192];
+    fk_make_rom(FK_MBC5, 0x1B, 0x05, 0x02, "PROTO");
+    connect_gb();
+    Mrp1GbInfo gi; mrp1c_gb_info(&C, &gi);
+
+    /* CRC の壊れた枠：吸い出し機は答えず、PC は同じ seq で送り直して通る */
+    uint32_t before = C.resends;
+    corruptNext = 1;
+    int rc = mrp1c_read(&C, MRP1_SPACE_ROM, 0x4000, 512, buf, 0);
+    CHECK(rc == 0 && memcmp(buf, fk.rom + 0x4000, 512) == 0, "壊れた枠のあとも読める（%d）", rc);
+    CHECK(C.resends == before + 1, "1 回送り直した（%u）", C.resends - before);
+
+    /* ゴミのあとの枠 */
+    garbageNext = 1;
+    rc = mrp1c_read(&C, MRP1_SPACE_ROM, 0, 64, buf, 0);
+    CHECK(rc == 0 && memcmp(buf, fk.rom, 64) == 0, "前にゴミがあっても読める");
+
+    /* 答えが届かなかった WRITE：送り直しても 2 回書かない */
+    for (int i = 0; i < 8192; i++) data[i] = (uint8_t)(i ^ 0x5A);
+    uint8_t b[6] = { MRP1_SPACE_SAVE, MRP1_MODE_WRITE, 0x00, 0x20, 0, 0 };
+    mrp1c_call(&C, MRP1_BEGIN, b, 6, 500);
+    static uint8_t p[5 + 1016];
+    p[0] = MRP1_SPACE_SAVE; p[1] = p[2] = p[3] = p[4] = 0;
+    memcpy(p + 5, data, 1016);
+    fk.ramWrites = 0;
+    before = C.resends;
+    fk_drop_replies = 1;
+    rc = mrp1c_call(&C, MRP1_WRITE, p, 5 + 1016, 500);
+    CHECK(rc == MRP1_OK, "答えが落ちた WRITE も送り直しで成功（%d）", rc);
+    CHECK(C.resends == before + 1, "送り直しは 1 回");
+    CHECK(fk.ramWrites == 1016, "RAM に書いたのは 1 回分だけ（%u）", fk.ramWrites);
+    mrp1c_abort(&C);
+
+    /* 枠の途中で黙ったら捨てる */
+    connect_gb();
+    uint8_t half[4] = { 'M', 'R', 5, MRP1_HELLO };
+    for (int i = 0; i < 4; i++) mrp1_feed(half[i], fk_now_ms);
+    fk_now_ms += 500; mrp1_tick(fk_now_ms);
+    rc = mrp1c_gb_info(&C, &gi);
+    CHECK(rc == 0, "途中で止まった枠のあとも通る（%d）", rc);
+
+    /* 長すぎる len は捨てる */
+    uint8_t big[6] = { 'M', 'R', 7, MRP1_READ, 0xFF, 0xFF };
+    for (int i = 0; i < 6; i++) mrp1_feed(big[i], fk_now_ms);
+    rc = mrp1c_gb_info(&C, &gi);
+    CHECK(rc == 0, "長すぎる枠のあとも通る（%d）", rc);
+
+    /* seq は 1〜255 を回り、0 を使わない */
+    for (int i = 0; i < 300; i++) mrp1c_call(&C, MRP1_ABORT, 0, 0, 500);
+    CHECK(C.seq >= 1, "seq は 0 にならない");
+    rc = mrp1c_gb_info(&C, &gi);
+    CHECK(rc == 0, "seq が一周しても通る");
+}
+
+static void t_unsupported(void) {
+    fk_make_rom(FK_NONE, 0xFF, 0x05, 0x02, "HUC1");   /* HuC1：まだ */
+    connect_gb();
+    Mrp1GbInfo gi;
+    CHECK(mrp1c_gb_info(&C, &gi) == 0 && gi.mapper == MRP1_GB_UNSUPPORTED, "HuC1 は見分けるが未対応");
+    CHECK(mrp1c_read(&C, MRP1_SPACE_ROM, 0, 16, buf, 0) == MRP1_E_UNSUPPORTED, "未対応の ROM は読まない");
+}
+
+int main(void) {
+    printf("MusashiRipper ファームウェアのテスト\n");
+    t_hello();
+    t_order();
+    t_carts();
+    t_mbc1_banks();
+    t_rtc();
+    t_verify();
+    t_session_order();
+    t_protocol();
+    t_unsupported();
+    printf("%d 項目 OK、%d 項目 NG\n", npass, nfail);
+    return nfail ? 1 : 0;
+}

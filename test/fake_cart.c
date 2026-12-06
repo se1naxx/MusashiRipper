@@ -1,0 +1,248 @@
+/* SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 KuroiLoliko (MusashiGBProject)
+ * MusashiRipper: MusashiGB の吸い出し機ファームウェア */
+/* fake_cart.c — 偽のカート。動きは Pan Docs の各 MBC と 93LC56 の説明から、ファームウェアとは別に書いた。 */
+#include "fake_cart.h"
+#include "../firmware/src/hal.h"
+#include "../firmware/src/mrp1_defs.h"
+#include <stdlib.h>
+#include <string.h>
+
+FakeCart fk;
+uint32_t fk_now_ms;
+uint8_t fk_uart[1 << 22]; uint32_t fk_uart_len;
+int fk_drop_replies;
+
+void fk_reset(void) {
+    uint8_t *rom = fk.rom;
+    memset(&fk, 0, sizeof fk);
+    fk.rom = rom;
+    fk.stuckBit = -1;
+    fk.bank1 = 1;
+    fk.eeDo = 1;
+    for (int i = 0; i < 128; i++) fk.ee[i] = 0xFFFF;
+}
+
+void fk_fix_header(uint8_t *h) {
+    uint8_t x = 0;
+    for (int i = 0x34; i <= 0x4C; i++) x = (uint8_t)(x - h[i] - 1);
+    h[0x4D] = x;
+}
+
+static uint32_t mix(uint32_t a) { a ^= a >> 16; a *= 0x7FEB352Du; a ^= a >> 15; a *= 0x846CA68Bu; a ^= a >> 16; return a; }
+
+void fk_make_rom(int kind, uint8_t type, uint8_t romCode, uint8_t ramCode, const char *title) {
+    uint32_t size = 32768u << romCode;
+    free(fk.rom);
+    fk_reset();
+    fk.rom = malloc(size); fk.romSize = size; fk.kind = kind; fk.present = 1;
+    fk.rumble = type >= 0x1C && type <= 0x1E;
+    for (uint32_t i = 0; i < size; i++) fk.rom[i] = (uint8_t)mix(i * 2654435761u + type);
+    uint8_t *h = fk.rom + 0x100;
+    for (int i = 0; i < 0x30; i++) h[4 + i] = (uint8_t)(0x30 + i * 7);   /* ロゴの場所（中身はテスト用の並び） */
+    memset(h + 0x34, 0, 16);
+    for (int i = 0; title[i] && i < 15; i++) h[0x34 + i] = (uint8_t)title[i];
+    h[0x47] = type; h[0x48] = romCode; h[0x49] = ramCode;
+    fk_fix_header(h);
+    if (kind == FK_MBC1M) {            /* 2 本目のゲームの頭（バンク 0x10）にもヘッダー */
+        uint8_t *h2 = fk.rom + 0x10 * 0x4000 + 0x100;
+        memcpy(h2 + 4, h + 4, 0x30);
+        memset(h2 + 0x34, 0, 16); memcpy(h2 + 0x34, "SECOND", 6);
+        h2[0x47] = 0x01; h2[0x48] = 0x03; h2[0x49] = 0;
+        fk_fix_header(h2);
+    }
+    static const uint32_t ramSizes[] = { 0, 2048, 8192, 32768, 131072, 65536 };
+    fk.ramSize = ramCode < 6 ? ramSizes[ramCode] : 0;
+    if (kind == FK_MBC2) fk.ramSize = 512;
+    if (kind == FK_MBC7) fk.ramSize = 0;
+    if (kind == FK_NONE && fk.ramSize) fk.ramAlways = 1;
+    for (uint32_t i = 0; i < fk.ramSize; i++) fk.ram[i] = (uint8_t)mix(i + 77);
+    if (kind == FK_MBC2) for (uint32_t i = 0; i < 512; i++) fk.ram[i] &= 0x0F;
+    for (int i = 0; i < 128; i++) fk.ee[i] = (uint16_t)mix((uint32_t)i + 999);
+}
+
+static uint32_t banks(void) { return fk.romSize / 0x4000; }
+
+static uint32_t rom_bank_hi(void) {   /* 4000-7FFF のバンク */
+    uint32_t b1 = fk.bank1;
+    switch (fk.kind) {
+    case FK_MBC1:  if ((b1 & 0x1F) == 0) b1 = 1; return (fk.bank2 << 5) | (b1 & 0x1F);
+    case FK_MBC1M: if ((b1 & 0x1F) == 0) b1 = 1; return (fk.bank2 << 4) | (b1 & 0x0F);
+    case FK_MBC5:  return (fk.romHi << 8) | (fk.bank1 & 0xFF);
+    case FK_NONE:  return 1;
+    default:       return b1 == 0 ? 1 : b1;   /* MBC2・MBC3・MBC30・MBC7 */
+    }
+}
+static uint32_t rom_bank_lo(void) {   /* 0000-3FFF のバンク */
+    if (fk.kind == FK_MBC1 && fk.mode) return fk.bank2 << 5;
+    if (fk.kind == FK_MBC1M && fk.mode) return fk.bank2 << 4;
+    return 0;
+}
+
+/* ---- hal.h ---- */
+
+void hal_gb_idle(void) {}
+
+uint8_t hal_gb_read(uint16_t a) {
+    if (!fk.present) return 0xFF;
+    if (a >= 0x8000) { fk.csMisuse++; return 0xFF; }
+    uint32_t b = a < 0x4000 ? rom_bank_lo() : rom_bank_hi();
+    b %= banks();
+    return fk.rom[b * 0x4000 + (a & 0x3FFF)];
+}
+
+static void mbc7_ee_clock(void);
+
+void hal_gb_write(uint16_t a, uint8_t v) {
+    if (!fk.present) return;
+    if (a >= 0x8000) { fk.csMisuse++; return; }
+    switch (fk.kind) {
+    case FK_NONE: return;
+    case FK_MBC1: case FK_MBC1M:
+        if (a < 0x2000) fk.ramEn = (v & 0x0F) == 0x0A;
+        else if (a < 0x4000) fk.bank1 = v & 0x1F;
+        else if (a < 0x6000) fk.bank2 = v & 3;
+        else fk.mode = v & 1;
+        return;
+    case FK_MBC2:
+        if (a < 0x4000) {
+            if (a & 0x100) fk.bank1 = v & 0x0F;
+            else fk.ramEn = (v & 0x0F) == 0x0A;
+        }
+        return;
+    case FK_MBC3: case FK_MBC30:
+        if (a < 0x2000) fk.ramEn = (v & 0x0F) == 0x0A;
+        else if (a < 0x4000) fk.bank1 = v & (fk.kind == FK_MBC30 ? 0xFF : 0x7F);
+        else if (a < 0x6000) fk.ramBank = v;
+        else {
+            if (fk.latchPrev == 0 && v == 1) { memcpy(fk.rtcLatched, fk.rtcLive, 5); fk.latches++; }
+            fk.latchPrev = v;
+        }
+        return;
+    case FK_MBC5:
+        if (a < 0x2000) fk.ramEn = v == 0x0A;
+        else if (a < 0x3000) fk.bank1 = v;
+        else if (a < 0x4000) fk.romHi = v & 1;
+        else if (a < 0x6000) { fk.ramBank = v & 0x0F; if (fk.rumble && (v & 0x08)) fk.motorOn++; }
+        return;
+    case FK_MBC7:
+        if (a < 0x2000) fk.ramEn = v == 0x0A;
+        else if (a < 0x4000) fk.bank1 = v & 0x7F;
+        else if (a < 0x6000) fk.ram2 = v == 0x40;
+        return;
+    }
+}
+
+static uint8_t *ram_ptr(uint16_t a) {
+    if (!fk.ramSize) return 0;
+    uint32_t off;
+    if (fk.kind == FK_MBC2) off = a & 0x1FF;
+    else {
+        uint32_t bank = 0;
+        if (fk.kind == FK_MBC1 || fk.kind == FK_MBC1M) bank = fk.mode ? fk.bank2 : 0;
+        else if (fk.kind == FK_MBC3 || fk.kind == FK_MBC30 || fk.kind == FK_MBC5) bank = fk.ramBank & ((fk.kind == FK_MBC5 && !fk.rumble) ? 0x0F : 0x07);
+        off = bank * 0x2000 + (a & 0x1FFF);
+    }
+    return fk.ram + (off % fk.ramSize);
+}
+
+uint8_t hal_gb_read_ram(uint16_t a) {
+    if (!fk.present) return 0xFF;
+    if (a < 0xA000 || a >= 0xC000) return 0xFF;
+    if (fk.kind == FK_MBC7) {
+        if (!fk.ramEn || !fk.ram2 || a >= 0xB000) return 0xFF;
+        if (((a >> 4) & 0xF) == 8) {
+            if (fk.eeBusy && --fk.eeBusy == 0) fk.eeDo = 1;
+            return (uint8_t)((fk.eeCs ? 0x80 : 0) | (fk.eeClk ? 0x40 : 0) | (fk.eeDi ? 2 : 0) | (fk.eeDo ? 1 : 0));
+        }
+        return 0xFF;
+    }
+    if (!fk.ramAlways && !fk.ramEn) return 0xFF;
+    if ((fk.kind == FK_MBC3 || fk.kind == FK_MBC30) && fk.ramBank >= 0x08) {
+        if (fk.ramBank <= 0x0C) return fk.rtcLatched[fk.ramBank - 0x08];
+        return 0xFF;
+    }
+    uint8_t *p = ram_ptr(a);
+    if (!p) return 0xFF;
+    if (fk.kind == FK_MBC2) return (uint8_t)(0xA0 | (*p & 0x0F));   /* 上の 4 ビットはでたらめ */
+    return *p;
+}
+
+void hal_gb_write_ram(uint16_t a, uint8_t v) {
+    if (!fk.present) return;
+    if (a < 0xA000 || a >= 0xC000) return;
+    if (fk.kind == FK_MBC7) {
+        if (!fk.ramEn || !fk.ram2 || a >= 0xB000) return;
+        if (((a >> 4) & 0xF) != 8) return;
+        int cs = (v & 0x80) != 0, clk = (v & 0x40) != 0, di = (v & 2) != 0;
+        if (!cs) { fk.eeState = 0; fk.eeDo = fk.eeBusy ? 0 : 1; }
+        else {
+            if (!fk.eeCs) fk.eeDo = fk.eeBusy ? 0 : 1;
+            fk.eeDi = di;
+            if (clk && !fk.eeClk) mbc7_ee_clock();
+        }
+        fk.eeCs = cs; fk.eeClk = clk; fk.eeDi = di;
+        return;
+    }
+    if (!fk.ramAlways && !fk.ramEn) return;
+    if ((fk.kind == FK_MBC3 || fk.kind == FK_MBC30) && fk.ramBank >= 0x08) return;   /* 時計の書き込みは試さない */
+    uint8_t *p = ram_ptr(a);
+    if (!p) return;
+    if (fk.kind == FK_MBC2) v &= 0x0F;
+    if (fk.stuckBit >= 0) v &= (uint8_t)~(1u << fk.stuckBit);
+    *p = v;
+    fk.ramWrites++;
+}
+
+/* 93LC56：開始の 1、命令 2 ビット + 場所 8 ビット（上の 1 ビットは使わない）、データ 16 ビット、上位から。
+   READ は最後の場所のビットのあと DO が 0（ダミー）、その後の立ち上がりごとに 1 ビットずつ出る。
+   書き込みのあとは、しばらく DO が 0（忙しい）、終われば 1。 */
+static void ee_program(int op, uint16_t data) {
+    if (!fk.eeWen || fk.eeWriteProtect) { fk.eeBusy = 6; fk.eeDo = 0; return; }
+    if (op == 1) fk.ee[fk.eeAddr] = data;
+    else if (op == 4) for (int i = 0; i < 128; i++) fk.ee[i] = 0xFFFF;
+    fk.eeBusy = 6; fk.eeDo = 0;
+}
+static void mbc7_ee_clock(void) {
+    if (fk.eeBusy) { if (--fk.eeBusy == 0) fk.eeDo = 1; return; }
+    switch (fk.eeState) {
+    case 0: if (fk.eeDi) { fk.eeState = 1; fk.eeBits = 0; fk.eeShift = 0; } return;
+    case 1:
+        fk.eeShift = (fk.eeShift << 1) | (uint32_t)fk.eeDi;
+        if (++fk.eeBits < 10) return;
+        {
+            int op = (int)(fk.eeShift >> 8) & 3;
+            fk.eeAddr = (int)(fk.eeShift & 0x7F);
+            fk.eeState = 0;
+            if (op == 2) { fk.eeState = 3; fk.eeBits = 16; fk.eeShift = fk.ee[fk.eeAddr]; fk.eeDo = 0; }
+            else if (op == 1) { fk.eeOp = 1; fk.eeState = 2; fk.eeBits = 0; fk.eeShift = 0; }
+            else if (op == 0) {
+                int sub = (int)(fk.eeShift >> 6) & 3;
+                if (sub == 3) fk.eeWen = 1;
+                else if (sub == 0) fk.eeWen = 0;
+                else if (sub == 2) ee_program(4, 0);
+            }
+        }
+        return;
+    case 2:
+        fk.eeShift = (fk.eeShift << 1) | (uint32_t)fk.eeDi;
+        if (++fk.eeBits == 16) { fk.eeState = 0; ee_program(1, (uint16_t)fk.eeShift); }
+        return;
+    case 3:
+        fk.eeDo = (int)(fk.eeShift >> 15) & 1;
+        fk.eeShift = (fk.eeShift << 1) & 0xFFFF;
+        if (--fk.eeBits == 0) { fk.eeAddr = (fk.eeAddr + 1) & 0x7F; fk.eeShift = fk.ee[fk.eeAddr]; fk.eeBits = 16; }
+        return;
+    }
+}
+
+uint32_t hal_millis(void) { return fk_now_ms; }
+void hal_delay_us(uint16_t us) { (void)us; }
+void hal_led(int on) { (void)on; }
+void hal_uart_write(const uint8_t *p, uint16_t n) {
+    if (fk_drop_replies > 0) { fk_drop_replies--; return; }
+    if (fk_uart_len + n > sizeof fk_uart) return;
+    memcpy(fk_uart + fk_uart_len, p, n); fk_uart_len += n;
+}
+uint8_t hal_board_id(void) { return MRP1_BOARD_FAKE; }
+uint8_t hal_systems(void) { return (uint8_t)(1u << MRP1_SYS_GB); }

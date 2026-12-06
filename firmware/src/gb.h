@@ -1,0 +1,29 @@
+/* SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 KuroiLoliko (MusashiGBProject)
+ * MusashiRipper: MusashiGB の吸い出し機ファームウェア */
+/* gb.h — ゲームボーイのカート層。手順の出典は Pan Docs（https://gbdev.io/pandocs/）。 */
+#ifndef MR_GB_H
+#define MR_GB_H
+#include <stdint.h>
+
+typedef struct GbCart {
+    uint8_t  valid;        /* ヘッダーの合計が合った */
+    uint8_t  header[80];   /* 0x0100-0x014F */
+    uint8_t  type;         /* 0x0147 */
+    uint8_t  mapper;       /* MRP1_GB_* */
+    uint8_t  flags;        /* MRP1_GBF_* */
+    uint32_t romSize;
+    uint32_t saveSize;
+} GbCart;
+
+extern GbCart gb_cart;
+
+/* 戻り値はすべて MRP1 の結果コード */
+uint8_t gb_detect(void);                                  /* ヘッダーを読んで gb_cart を埋める */
+uint8_t gb_read(uint8_t space, uint32_t addr, uint16_t len, uint8_t *out);
+uint8_t gb_begin(uint8_t space, uint8_t mode, uint32_t total);
+uint8_t gb_write(uint8_t space, uint32_t addr, const uint8_t *data, uint16_t len, uint16_t *mismatch);
+uint8_t gb_commit(uint16_t *mismatch);
+void    gb_abort(void);                                   /* カートを安全な状態に戻す */
+
+#endif

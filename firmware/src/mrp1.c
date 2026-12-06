@@ -1,0 +1,170 @@
+/* SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 KuroiLoliko (MusashiGBProject)
+ * MusashiRipper: MusashiGB の吸い出し機ファームウェア */
+/* mrp1.c — 通信層（MRP1、吸い出し機の側）。決まりは mrp1_defs.h と仕様書 v0.1。 */
+#include "mrp1.h"
+#include "mrp1_defs.h"
+#include "gb.h"
+#include "hal.h"
+
+/* 受け取り中の枠 */
+static uint8_t  rx[MRP1_FRAME_MAX];
+static uint16_t rxLen;      /* 組み立て済みのバイト数 */
+static uint16_t rxNeed;     /* 枠全体の長さ（ヘッダーが揃うまでは 0） */
+static uint32_t rxLastMs;
+
+/* 直前の答え（同じ seq の送り直しにそのまま返す） */
+static uint8_t  tx[MRP1_FRAME_MAX];
+static uint16_t txLen;
+static uint8_t  lastSeq, lastCmd;   /* lastSeq 0 = 覚えていない */
+
+static uint8_t  selected;           /* SELECT された機種（0 = まだ） */
+
+static uint16_t rd16(const uint8_t *p) { return (uint16_t)(p[0] | (uint16_t)p[1] << 8); }
+static uint32_t rd32(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
+static void wr16(uint8_t *p, uint16_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); }
+static void wr32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24); }
+
+void mrp1_init(void) {
+    rxLen = 0; rxNeed = 0; txLen = 0; lastSeq = 0; lastCmd = 0; selected = 0;
+}
+
+/* 答えの枠を tx に作って送る。payload は tx + MRP1_HEAD に置いてあること。 */
+static void reply(uint8_t seq, uint8_t cmd, uint16_t plen) {
+    tx[0] = MRP1_SYNC0; tx[1] = MRP1_SYNC1; tx[2] = seq; tx[3] = (uint8_t)(cmd | MRP1_REPLY);
+    wr16(tx + 4, plen);
+    uint16_t crc = mrp1_crc16(tx + 2, 4u + plen, 0xFFFF);
+    wr16(tx + MRP1_HEAD + plen, crc);
+    txLen = (uint16_t)(MRP1_HEAD + plen + 2);
+    lastSeq = seq; lastCmd = cmd;
+    hal_uart_write(tx, txLen);
+}
+
+static void handle(uint8_t seq, uint8_t cmd, const uint8_t *p, uint16_t n) {
+    uint8_t *o = tx + MRP1_HEAD;   /* 答えの payload */
+    uint16_t olen = 1;
+    uint8_t st = MRP1_OK;
+    hal_led(1);
+    switch (cmd) {
+    case MRP1_HELLO: {
+        static const char name[] = MR_FW_NAME;
+        o[1] = MRP1_PROTO_VERSION; o[2] = MR_FW_MAJOR; o[3] = MR_FW_MINOR; o[4] = MR_FW_PATCH;
+        o[5] = hal_board_id(); o[6] = hal_systems(); wr16(o + 7, MRP1_MAX_BLOCK);
+        olen = 9;
+        for (uint8_t i = 0; name[i]; i++) o[olen++] = (uint8_t)name[i];
+        break;
+    }
+    case MRP1_SELECT:
+        if (n != 1) { st = MRP1_E_FORMAT; break; }
+        if (p[0] >= 8 || !(hal_systems() & (1u << p[0]))) { st = MRP1_E_UNSUPPORTED; break; }
+        gb_abort();
+        selected = p[0];
+        gb_cart.valid = 0;
+        break;
+    case MRP1_CART_INFO:
+        if (n != 0) { st = MRP1_E_FORMAT; break; }
+        if (selected != MRP1_SYS_GB) { st = selected ? MRP1_E_UNSUPPORTED : MRP1_E_ORDER; break; }
+        st = gb_detect();
+        if (st) break;
+        for (uint8_t i = 0; i < MRP1_GB_HEADER_LEN; i++) o[1 + i] = gb_cart.header[i];
+        o[81] = gb_cart.mapper;
+        wr32(o + 82, gb_cart.romSize);
+        wr32(o + 86, gb_cart.saveSize);
+        o[90] = gb_cart.flags;
+        olen = 91;
+        break;
+    case MRP1_READ: {
+        if (n != 7) { st = MRP1_E_FORMAT; break; }
+        uint16_t len = rd16(p + 5);
+        if (len > MRP1_MAX_BLOCK) { st = MRP1_E_RANGE; break; }
+        if (selected != MRP1_SYS_GB) { st = selected ? MRP1_E_UNSUPPORTED : MRP1_E_ORDER; break; }
+        st = gb_read(p[0], rd32(p + 1), len, o + 1);
+        if (!st) olen = (uint16_t)(1 + len);
+        break;
+    }
+    case MRP1_WRITE: {
+        if (n < 5 || (uint16_t)(n - 5) > MRP1_MAX_BLOCK) { st = MRP1_E_FORMAT; break; }
+        if (selected != MRP1_SYS_GB) { st = selected ? MRP1_E_UNSUPPORTED : MRP1_E_ORDER; break; }
+        uint16_t bad = 0;
+        st = gb_write(p[0], rd32(p + 1), p + 5, (uint16_t)(n - 5), &bad);
+        wr16(o + 1, bad); olen = 3;
+        break;
+    }
+    case MRP1_BEGIN:
+        if (n != 6) { st = MRP1_E_FORMAT; break; }
+        if (selected != MRP1_SYS_GB) { st = selected ? MRP1_E_UNSUPPORTED : MRP1_E_ORDER; break; }
+        st = gb_begin(p[0], p[1], rd32(p + 2));
+        break;
+    case MRP1_COMMIT: {
+        if (n != 0) { st = MRP1_E_FORMAT; break; }
+        uint16_t bad = 0;
+        st = selected == MRP1_SYS_GB ? gb_commit(&bad) : MRP1_E_ORDER;
+        wr16(o + 1, bad); olen = 3;
+        break;
+    }
+    case MRP1_ABORT:
+        if (n != 0) { st = MRP1_E_FORMAT; break; }
+        gb_abort();
+        break;
+    default:
+        st = MRP1_E_UNKNOWN;
+        break;
+    }
+    o[0] = st;
+    reply(seq, cmd, olen);
+    hal_led(0);
+}
+
+static void frame_done(void) {
+    uint16_t plen = rd16(rx + 4);
+    uint16_t crc = rd16(rx + MRP1_HEAD + plen);
+    if (mrp1_crc16(rx + 2, 4u + plen, 0xFFFF) != crc) return;   /* 黙って捨てる */
+    uint8_t seq = rx[2], cmd = rx[3];
+    if (seq == 0 || (cmd & MRP1_REPLY)) return;                  /* PC からの枠ではない */
+    if (seq == lastSeq && cmd == lastCmd && txLen) {             /* 送り直し：同じ答えを返す */
+        hal_uart_write(tx, txLen);
+        return;
+    }
+    handle(seq, cmd, rx + MRP1_HEAD, plen);
+}
+
+/* 先頭の 'M' を捨てて、残りから次の 'M' 'R' を探し直す */
+static void resync(void) {
+    uint16_t i = 1;
+    while (i < rxLen && rx[i] != MRP1_SYNC0) i++;
+    uint16_t k = 0;
+    for (; i < rxLen; i++) rx[k++] = rx[i];
+    rxLen = k; rxNeed = 0;
+}
+
+void mrp1_feed(uint8_t b, uint32_t nowMs) {
+    if (rxLen && nowMs - rxLastMs > MRP1_FRAME_GAP_MS) { rxLen = 0; rxNeed = 0; }
+    rxLastMs = nowMs;
+    if (rxLen == 0 && b != MRP1_SYNC0) return;
+    rx[rxLen++] = b;
+    for (;;) {
+        if (rxLen >= 2 && rx[1] != MRP1_SYNC1) { resync(); continue; }
+        if (rxNeed == 0 && rxLen >= MRP1_HEAD) {
+            uint16_t plen = rd16(rx + 4);
+            if (plen > MRP1_MAX_PAYLOAD) { resync(); continue; }
+            rxNeed = (uint16_t)(MRP1_HEAD + plen + 2);
+        }
+        if (rxNeed && rxLen >= rxNeed) {
+            uint16_t need = rxNeed;
+            /* CRC が合わない枠の中に次の枠が隠れていることがあるので、合わなければ探し直す */
+            uint16_t plen = rd16(rx + 4);
+            uint16_t crc = rd16(rx + MRP1_HEAD + plen);
+            if (mrp1_crc16(rx + 2, 4u + plen, 0xFFFF) != crc) { resync(); continue; }
+            frame_done();
+            uint16_t k = 0;
+            for (uint16_t i = need; i < rxLen; i++) rx[k++] = rx[i];
+            rxLen = k; rxNeed = 0;
+            continue;
+        }
+        break;
+    }
+}
+
+void mrp1_tick(uint32_t nowMs) {
+    if (rxLen && nowMs - rxLastMs > MRP1_FRAME_GAP_MS) { rxLen = 0; rxNeed = 0; }
+}

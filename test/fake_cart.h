@@ -1,0 +1,45 @@
+/* SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 KuroiLoliko (MusashiGBProject)
+ * MusashiRipper: MusashiGB の吸い出し機ファームウェア */
+/* fake_cart.h — PC 上のテスト用の偽のカート（hal.h の関数を、偽のゲームボーイのスロットとして用意する）
+ * 実物と同じように、/CS を下げずに A000-BFFF を読むと 0xFF（浮いたバス）になる。 */
+#ifndef FAKE_CART_H
+#define FAKE_CART_H
+#include <stdint.h>
+
+enum { FK_NONE, FK_MBC1, FK_MBC1M, FK_MBC2, FK_MBC3, FK_MBC30, FK_MBC5, FK_MBC7 };
+
+typedef struct FakeCart {
+    int present;
+    int kind;
+    uint8_t *rom; uint32_t romSize;
+    uint8_t ram[131072]; uint32_t ramSize;
+    int ramAlways;            /* ROM+RAM：有効化なしで読める */
+    int rumble;               /* MBC5 の振動つき：RAM バンクの bit3 がモーター */
+    /* レジスタ */
+    int ramEn, ram2, mode;
+    uint32_t bank1, bank2, romHi, ramBank;
+    /* 時計（MBC3） */
+    uint8_t rtcLive[5], rtcLatched[5]; int latchPrev; int latches;
+    /* MBC7 の EEPROM */
+    uint16_t ee[128];
+    int eeCs, eeClk, eeDi, eeDo, eeState, eeBits, eeOp, eeAddr, eeWen, eeBusy;
+    uint32_t eeShift;
+    int eeWriteProtect;       /* 壊れた EEPROM：書いても変わらない */
+    /* 記録と故障 */
+    int stuckBit;             /* >=0 なら RAM のこのビットが 0 に張り付く */
+    uint32_t ramWrites;       /* RAM に書いた回数 */
+    int motorOn;              /* MBC5 の振動が動いた回数 */
+    int csMisuse;             /* /CS を下げずに A000-BFFF を触った回数 */
+} FakeCart;
+
+extern FakeCart fk;
+extern uint32_t fk_now_ms;   /* 偽の時計 */
+extern uint8_t fk_uart[1 << 22]; extern uint32_t fk_uart_len;   /* 吸い出し機が送ったバイト */
+extern int fk_drop_replies;  /* >0 ならこの数だけ吸い出し機の答えを捨てる（届かなかった） */
+
+void fk_reset(void);
+void fk_make_rom(int kind, uint8_t type, uint8_t romCode, uint8_t ramCode, const char *title);
+void fk_fix_header(uint8_t *h0100);   /* ヘッダーの合計を入れる */
+
+#endif

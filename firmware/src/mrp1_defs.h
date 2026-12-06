@@ -1,0 +1,99 @@
+/* SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 KuroiLoliko (MusashiGBProject)
+ * MusashiRipper: MusashiGB の吸い出し機ファームウェア */
+/* mrp1_defs.h — MRP1（MusashiRipper Protocol 1）の決まり。吸い出し機と PC の両方が使う。
+ *
+ * 枠：'M' 'R' | seq (1) | cmd (1) | len (2, LE) | payload (len) | crc16 (2, LE)
+ *   crc16 = CRC-16/CCITT-FALSE（多項式 0x1021、初期値 0xFFFF、反転なし）を seq から payload の終わりまで。
+ *   答え：同じ seq、cmd | 0x80、payload[0] = 結果コード。
+ *   EVENT：cmd 0x7F、seq 0（吸い出し機から。今は使わない）。
+ *   seq：PC は 1〜255 を回す（0 は EVENT 専用）。同じ seq で届いた枠には、作業をやり直さず
+ *        覚えている答えを返す（送り直しで WRITE が二重にならない）。
+ *   CRC が合わない枠、len が MRP1_MAX_PAYLOAD を超える枠は、答えずに捨てて次の 'M' 'R' を探す。
+ *   数字はすべてリトルエンディアン。
+ */
+#ifndef MRP1_DEFS_H
+#define MRP1_DEFS_H
+#include <stdint.h>
+
+#define MRP1_SYNC0 0x4D  /* 'M' */
+#define MRP1_SYNC1 0x52  /* 'R' */
+#define MRP1_PROTO_VERSION 1
+#define MRP1_MAX_PAYLOAD 1024u
+#define MRP1_MAX_BLOCK   1016u   /* READ / WRITE の 1 回のデータ（答えと頼みが MAX_PAYLOAD に収まる） */
+#define MRP1_HEAD 6u             /* 'M' 'R' seq cmd len(2) */
+#define MRP1_FRAME_MAX (MRP1_HEAD + MRP1_MAX_PAYLOAD + 2u)
+#define MRP1_FRAME_GAP_MS 100u   /* 枠の途中でこれだけ黙ったら、その枠を捨てる */
+
+/* コマンド */
+#define MRP1_HELLO     0x01
+#define MRP1_SELECT    0x02
+#define MRP1_CART_INFO 0x03
+#define MRP1_READ      0x10
+#define MRP1_WRITE     0x11
+#define MRP1_BEGIN     0x12
+#define MRP1_COMMIT    0x13
+#define MRP1_ABORT     0x1F
+#define MRP1_EVENT     0x7F
+#define MRP1_REPLY     0x80
+
+/* 結果コード */
+#define MRP1_OK           0
+#define MRP1_E_FORMAT     1  /* CRC は合うが、中身の形が違う */
+#define MRP1_E_UNKNOWN    2  /* 知らないコマンド */
+#define MRP1_E_UNSUPPORTED 3 /* 対応していない機種・基板・領域 */
+#define MRP1_E_NO_CART    4  /* カートがない、ヘッダーが読めない */
+#define MRP1_E_RANGE      5  /* 範囲外 */
+#define MRP1_E_VERIFY     6  /* 照合で違いがあった（答えに違った数） */
+#define MRP1_E_ORDER      7  /* 順番がおかしい */
+
+/* 機種（SELECT、HELLO の対応ビットは 1 << 機種） */
+#define MRP1_SYS_GB  1
+#define MRP1_SYS_FC  2
+#define MRP1_SYS_SFC 3
+#define MRP1_SYS_MD  4
+#define MRP1_SYS_MSX 5
+
+/* 領域 */
+#define MRP1_SPACE_ROM  0
+#define MRP1_SPACE_SAVE 1
+#define MRP1_SPACE_RTC  2
+
+/* BEGIN のモード */
+#define MRP1_MODE_READ  0
+#define MRP1_MODE_WRITE 1
+
+/* 基板（HELLO の board id） */
+#define MRP1_BOARD_FAKE         0
+#define MRP1_BOARD_CHEAPDUMPERJP 1
+
+/* GB の見分けた基板（CART_INFO） */
+#define MRP1_GB_NONE   0   /* ROM のみ（RAM つきを含む） */
+#define MRP1_GB_MBC1   1
+#define MRP1_GB_MBC1M  2
+#define MRP1_GB_MBC2   3
+#define MRP1_GB_MBC3   4
+#define MRP1_GB_MBC30  5
+#define MRP1_GB_MBC5   6
+#define MRP1_GB_MBC7   7
+#define MRP1_GB_UNSUPPORTED 0xFF
+
+/* GB の印（CART_INFO） */
+#define MRP1_GBF_RTC     0x01
+#define MRP1_GBF_RUMBLE  0x02
+#define MRP1_GBF_MBC1M   0x04
+#define MRP1_GBF_BATTERY 0x08
+
+/* HELLO の答え：status, proto, fw major, minor, patch, board, systems(1), maxBlock(2), name... */
+/* CART_INFO（GB）の答え：status, header[80]（0x0100-0x014F）, mapper, romSize(4), saveSize(4), flags */
+#define MRP1_GB_HEADER_LEN 80u
+
+static inline uint16_t mrp1_crc16(const uint8_t *p, uint32_t n, uint16_t crc) {
+    while (n--) {
+        crc ^= (uint16_t)(*p++) << 8;
+        for (int i = 0; i < 8; i++) crc = (crc & 0x8000) ? (uint16_t)((crc << 1) ^ 0x1021) : (uint16_t)(crc << 1);
+    }
+    return crc;
+}
+
+#endif
