@@ -2,7 +2,7 @@
 
 MusashiRipper は、MusashiGB のための吸い出し機ファームウェアです。CheapDumperJP の基板（Arduino Mega 2560 Pro Mini）で動き、MusashiGB の吸い出しプラグインから、ゲームボーイのカートの ROM・セーブ・時計を扱います。
 
-**自分で持っているカートのバックアップと研究のための道具です。** 名前の「ムサシ」は、作者リコの愛犬の名前です。悪い使い方をしないでください。
+**自分で持っているカートのバックアップと研究のための道具です。** 名前の「ムサシ」は、作者リコの愛犬の名前です。悪い使い方をしないでください。吸い出した ROM を人に配ったり、アップロードしたりしないでください。
 
 ## できること（v0.1、第 1 段）
 
@@ -16,6 +16,19 @@ MusashiRipper は、MusashiGB のための吸い出し機ファームウェア�
 | MBC7（EEPROM） | ○ | ○ | ○ | — |
 
 HuC1・HuC3・TAMA5・MMM01 は第 2 段、FC・SFC・MD は第 3 段の予定です。
+
+## 基板を作る
+
+MusashiRipper は、CheapDumperJP の基板を使います。基板の作り方は、CheapDumperJP の作者 PepperCat さんの記事を見てください。
+
+- [自作カートリッジダンパー（山猫村）](https://yamanekovillage.com/articles/dumper/)
+- 基板の設計ファイル：[PepperCat-YamanekoVillage/CheapDumperJP](https://github.com/PepperCat-YamanekoVillage/CheapDumperJP) の `hardware/`
+
+### 必ず守ること（カートを壊さないために）
+
+- **DC-DC コンバーター（CKCS BS01）の左上のジャンパー抵抗を外してください。** 外さないと、カートに 12 V がかかります。
+- カートを差す前に、ショートしていないか、カートの ROM のところに 5 V が来ているかを、テスターで確かめてください。
+- 吸い出し機はカートを傷めることがあります。大事なカートで試す前に、ほかのカートで動きを確かめてください。
 
 ## まだ実機で確かめていません
 

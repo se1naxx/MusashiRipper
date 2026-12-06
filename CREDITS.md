@@ -9,7 +9,7 @@ MusashiRipper は、CheapDumperJP の基板の上で動きます。ピンの配�
 - 元の設計：sanni さんとコントリビューターのみなさん（[sanni/cartreader](https://github.com/sanni/cartreader)）
 - 改造：PepperCat さん（2026）
 
-基板の設計ファイルは、このリポジトリには入っていません。
+基板の設計ファイルは、このリポジトリには入っていません。基板の作り方は、PepperCat さんの記事 [自作カートリッジダンパー（山猫村）](https://yamanekovillage.com/articles/dumper/) にあります。
 
 ## ファームウェア（ソフトウェア）
 
