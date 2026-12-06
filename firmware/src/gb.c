@@ -62,9 +62,15 @@ uint8_t gb_detect(void) {
     ws.active = 0;
     gb_cart.valid = 0;
     hal_gb_idle();
-    reset_regs();
+    /* まず何も書かずに読む。まだ対応していない特殊なカート（TAMA5 など）には、一度も書かないため。
+       ヘッダーが読めないときと、MBC1 の仲間（モード 1 のままだと 0000-3FFF に別のバンクが見える）だけ、
+       レジスタを戻して読み直す。 */
     for (uint8_t i = 0; i < 80; i++) gb_cart.header[i] = hal_gb_read((uint16_t)(0x0100 + i));
     const uint8_t *h = gb_cart.header;
+    if (!header_sum_ok(h) || (h[0x47] >= 0x01 && h[0x47] <= 0x03)) {
+        reset_regs();
+        for (uint8_t i = 0; i < 80; i++) gb_cart.header[i] = hal_gb_read((uint16_t)(0x0100 + i));
+    }
     if (!header_sum_ok(h)) return MRP1_E_NO_CART;
 
     uint8_t t = h[0x47], romCode = h[0x48], ramCode = h[0x49];
@@ -373,6 +379,8 @@ uint8_t gb_commit(uint16_t *mismatch) {
 
 void gb_abort(void) {
     ws.active = 0;
+    /* 見分けた結果、まだ対応していないカート（TAMA5・HuC3 など）には何も書かない */
+    if (gb_cart.valid && gb_cart.mapper == MRP1_GB_UNSUPPORTED) { hal_gb_idle(); return; }
     uint8_t m = gb_cart.valid ? gb_cart.mapper : MRP1_GB_UNSUPPORTED;
     if (m == MRP1_GB_MBC7) ee_out(0x00);
     W(0x0000, 0x00);

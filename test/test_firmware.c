@@ -323,6 +323,17 @@ static void t_unsupported(void) {
     Mrp1GbInfo gi;
     CHECK(mrp1c_gb_info(&C, &gi) == 0 && gi.mapper == MRP1_GB_UNSUPPORTED, "HuC1 は見分けるが未対応");
     CHECK(mrp1c_read(&C, MRP1_SPACE_ROM, 0, 16, buf, 0) == MRP1_E_UNSUPPORTED, "未対応の ROM は読まない");
+
+    /* たまごっち（TAMA5、0xFD）：見分けるだけで、カートには何も書かない（2026-12-07、実機で挿した） */
+    fk_make_rom(FK_NONE, 0xFD, 0x04, 0x00, "TAMA5");
+    connect_gb();
+    CHECK(mrp1c_gb_info(&C, &gi) == 0 && gi.mapper == MRP1_GB_UNSUPPORTED, "TAMA5 は見分けるが未対応");
+    CHECK(mrp1c_read(&C, MRP1_SPACE_SAVE, 0, 16, buf, 0) == MRP1_E_UNSUPPORTED, "未対応のセーブは読まない");
+    mrp1c_abort(&C);                                   /* やめる */
+    mrp1c_select(&C, MRP1_SYS_GB);
+    mrp1c_gb_info(&C, &gi);
+    fk_now_ms += 3100; mrp1_tick(fk_now_ms);           /* 放っておかれて 3.3 V に */
+    CHECK(fk.busWrites == 0, "未対応のカートには一度も書かない（%u 回書いた）", fk.busWrites);
 }
 
 /* カートの電圧：普段は 3.3 V。GB を選んだときだけ 5 V、終わったら 3.3 V（チビの安全の決まり） */
