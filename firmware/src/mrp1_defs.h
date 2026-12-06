@@ -19,6 +19,11 @@
 #define MRP1_SYNC0 0x4D  /* 'M' */
 #define MRP1_SYNC1 0x52  /* 'R' */
 #define MRP1_PROTO_VERSION 1
+
+/* 通信の速さ（8N1）。最初は 1,000,000 にしたが、CheapDumperJP の USB 変換チップ（CH340）では
+   長く続けて送ると途中のバイトが落ちた（2026-12-07、実機）。前のファームウェアと同じ 500,000 にする。
+   16 MHz・8 MHz のどちらでも、U2X で誤差 0%（UBRR = F_CPU / 8 / 500000 - 1）。 */
+#define MRP1_BAUD 500000UL
 #define MRP1_MAX_PAYLOAD 1024u
 #define MRP1_MAX_BLOCK   1016u   /* READ / WRITE の 1 回のデータ（答えと頼みが MAX_PAYLOAD に収まる） */
 #define MRP1_HEAD 6u             /* 'M' 'R' seq cmd len(2) */
