@@ -103,6 +103,7 @@ static void mbc7_ee_clock(void);
 
 void hal_gb_write(uint16_t a, uint8_t v) {
     if (!fk_vcc5) fk_power_violations++;
+    fk.busWrites++;
     if (!fk.present) return;
     if (a >= 0x8000) { fk.csMisuse++; return; }
     switch (fk.kind) {
@@ -180,6 +181,7 @@ uint8_t hal_gb_read_ram(uint16_t a) {
 
 void hal_gb_write_ram(uint16_t a, uint8_t v) {
     if (!fk_vcc5) fk_power_violations++;
+    fk.busWrites++;
     if (!fk.present) return;
     if (a < 0xA000 || a >= 0xC000) return;
     if (fk.kind == FK_MBC7) {

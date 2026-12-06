@@ -29,6 +29,7 @@ typedef struct FakeCart {
     /* 記録と故障 */
     int stuckBit;             /* >=0 なら RAM のこのビットが 0 に張り付く */
     uint32_t ramWrites;       /* RAM に書いた回数 */
+    uint32_t busWrites;       /* カートに書いた回数（レジスタも RAM も全部） */
     int motorOn;              /* MBC5 の振動が動いた回数 */
     int csMisuse;             /* /CS を下げずに A000-BFFF を触った回数 */
 } FakeCart;
