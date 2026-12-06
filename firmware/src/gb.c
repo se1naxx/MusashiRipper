@@ -20,7 +20,15 @@ static struct {
     uint32_t next, total;
     uint16_t mism;
 } ws;
+#ifndef MR_CHIBI
 static uint8_t ee_buf[256];   /* MBC7 の EEPROM（COMMIT までためる） */
+#else
+/* チビは RAM が足りないので、MBC7 は BEGIN で消して、WRITE のたびに語ごとに書いて照合する。
+   途中でやめると EEPROM は消えたまま（書き戻しを最初からやり直せば直る）。 */
+static uint8_t ee_half;       /* 語の下位バイトを待っている（1 = 下位を持っている） */
+static uint8_t ee_lo;
+static uint8_t ee_ok;
+#endif
 
 #define W(a, v) hal_gb_write((a), (v))
 
@@ -275,8 +283,18 @@ uint8_t gb_begin(uint8_t space, uint8_t mode, uint32_t total) {
     if (gb_cart.saveSize == 0) return MRP1_E_UNSUPPORTED;
     if (total != gb_cart.saveSize) return MRP1_E_RANGE;
     ws.active = 1; ws.next = 0; ws.total = total; ws.mism = 0;
+#ifndef MR_CHIBI
     if (gb_cart.mapper == MRP1_GB_MBC7) { for (uint16_t i = 0; i < 256; i++) ee_buf[i] = 0xFF; }
     else sram_open();
+#else
+    sram_open();
+    if (gb_cart.mapper == MRP1_GB_MBC7) {
+        ee_half = 0;
+        ee_simple(0x0C0);           /* EWEN */
+        ee_simple(0x080);           /* ERAL */
+        ee_ok = ee_wait();
+    }
+#endif
     return MRP1_OK;
 }
 
@@ -288,7 +306,20 @@ uint8_t gb_write(uint8_t space, uint32_t addr, const uint8_t *data, uint16_t len
     if (len > ws.total - addr) return MRP1_E_RANGE;
     uint16_t bad = 0;
     if (gb_cart.mapper == MRP1_GB_MBC7) {
+#ifndef MR_CHIBI
         for (uint16_t i = 0; i < len; i++) ee_buf[addr + i] = data[i];   /* COMMIT でまとめて書く */
+#else
+        for (uint16_t i = 0; i < len; i++) {
+            uint32_t a = addr + i;
+            if (!(a & 1)) { ee_lo = data[i]; ee_half = 1; continue; }
+            uint16_t w = (uint16_t)(ee_lo | (uint16_t)data[i] << 8);
+            ee_half = 0;
+            if (ee_ok) ee_ok = ee_write_word((uint8_t)(a >> 1), w);
+            uint16_t v = ee_read_word((uint8_t)(a >> 1));
+            if ((uint8_t)v != ee_lo) bad++;
+            if ((uint8_t)(v >> 8) != data[i]) bad++;
+        }
+#endif
     } else {
         int cur = -1;
         for (uint16_t i = 0; i < len; i++) {
@@ -311,6 +342,12 @@ uint8_t gb_commit(uint16_t *mismatch) {
     if (!ws.active) return MRP1_E_ORDER;
     if (ws.next != ws.total) { gb_abort(); return MRP1_E_ORDER; }
     uint16_t bad = ws.mism;
+#ifdef MR_CHIBI
+    if (gb_cart.mapper == MRP1_GB_MBC7) {
+        ee_simple(0x000);                       /* EWDS */
+        if (!ee_ok && bad == 0) bad = 1;
+    }
+#else
     if (gb_cart.mapper == MRP1_GB_MBC7) {
         sram_open();
         ee_simple(0x0C0);                       /* EWEN */
@@ -327,6 +364,7 @@ uint8_t gb_commit(uint16_t *mismatch) {
         }
         if (!ok && bad == 0) bad = 1;           /* 書き込みが終わらなかった */
     }
+#endif
     sram_close();
     ws.active = 0;
     *mismatch = bad;
