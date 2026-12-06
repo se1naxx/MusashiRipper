@@ -7,14 +7,25 @@
 #include "gb.h"
 #include "hal.h"
 
+/* 吸い出し機の側の大きさ。チビ（MR_CHIBI：RAM 512 バイトの小さいマイコン用）は小さくする。
+   PC 側は HELLO の「1 回の最大量」を見て合わせるので、どちらでも同じプラグインで話せる。 */
+#ifdef MR_CHIBI
+#define MR_PAYLOAD 96u    /* CART_INFO の答え（91 バイト）が入る大きさ */
+#define MR_BLOCK   64u
+#else
+#define MR_PAYLOAD MRP1_MAX_PAYLOAD
+#define MR_BLOCK   MRP1_MAX_BLOCK
+#endif
+#define MR_FRAME (MRP1_HEAD + MR_PAYLOAD + 2u)
+
 /* 受け取り中の枠 */
-static uint8_t  rx[MRP1_FRAME_MAX];
+static uint8_t  rx[MR_FRAME];
 static uint16_t rxLen;      /* 組み立て済みのバイト数 */
 static uint16_t rxNeed;     /* 枠全体の長さ（ヘッダーが揃うまでは 0） */
 static uint32_t rxLastMs;
 
 /* 直前の答え（同じ seq の送り直しにそのまま返す） */
-static uint8_t  tx[MRP1_FRAME_MAX];
+static uint8_t  tx[MR_FRAME];
 static uint16_t txLen;
 static uint8_t  lastSeq, lastCmd;   /* lastSeq 0 = 覚えていない */
 
@@ -49,7 +60,7 @@ static void handle(uint8_t seq, uint8_t cmd, const uint8_t *p, uint16_t n) {
     case MRP1_HELLO: {
         static const char name[] = MR_FW_NAME;
         o[1] = MRP1_PROTO_VERSION; o[2] = MR_FW_MAJOR; o[3] = MR_FW_MINOR; o[4] = MR_FW_PATCH;
-        o[5] = hal_board_id(); o[6] = hal_systems(); wr16(o + 7, MRP1_MAX_BLOCK);
+        o[5] = hal_board_id(); o[6] = hal_systems(); wr16(o + 7, MR_BLOCK);
         olen = 9;
         for (uint8_t i = 0; name[i]; i++) o[olen++] = (uint8_t)name[i];
         break;
@@ -76,14 +87,14 @@ static void handle(uint8_t seq, uint8_t cmd, const uint8_t *p, uint16_t n) {
     case MRP1_READ: {
         if (n != 7) { st = MRP1_E_FORMAT; break; }
         uint16_t len = rd16(p + 5);
-        if (len > MRP1_MAX_BLOCK) { st = MRP1_E_RANGE; break; }
+        if (len > MR_BLOCK) { st = MRP1_E_RANGE; break; }
         if (selected != MRP1_SYS_GB) { st = selected ? MRP1_E_UNSUPPORTED : MRP1_E_ORDER; break; }
         st = gb_read(p[0], rd32(p + 1), len, o + 1);
         if (!st) olen = (uint16_t)(1 + len);
         break;
     }
     case MRP1_WRITE: {
-        if (n < 5 || (uint16_t)(n - 5) > MRP1_MAX_BLOCK) { st = MRP1_E_FORMAT; break; }
+        if (n < 5 || (uint16_t)(n - 5) > MR_BLOCK) { st = MRP1_E_FORMAT; break; }
         if (selected != MRP1_SYS_GB) { st = selected ? MRP1_E_UNSUPPORTED : MRP1_E_ORDER; break; }
         uint16_t bad = 0;
         st = gb_write(p[0], rd32(p + 1), p + 5, (uint16_t)(n - 5), &bad);
@@ -146,7 +157,7 @@ void mrp1_feed(uint8_t b, uint32_t nowMs) {
         if (rxLen >= 2 && rx[1] != MRP1_SYNC1) { resync(); continue; }
         if (rxNeed == 0 && rxLen >= MRP1_HEAD) {
             uint16_t plen = rd16(rx + 4);
-            if (plen > MRP1_MAX_PAYLOAD) { resync(); continue; }
+            if (plen > MR_PAYLOAD) { resync(); continue; }
             rxNeed = (uint16_t)(MRP1_HEAD + plen + 2);
         }
         if (rxNeed && rxLen >= rxNeed) {

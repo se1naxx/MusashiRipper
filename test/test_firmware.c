@@ -76,7 +76,11 @@ static void t_hello(void) {
     bootUntil = 1500;   /* 起動に 1.5 秒かかる：その間の HELLO は聞こえない */
     int rc = mrp1c_hello(&C, 0);
     CHECK(rc == 0, "起動を待って HELLO が通る（%d）", rc);
+    #ifdef MR_CHIBI
+    CHECK(C.info.proto == 1 && C.info.maxBlock == 64, "チビ：proto %u maxBlock %u", C.info.proto, C.info.maxBlock);
+#else
     CHECK(C.info.proto == 1 && C.info.maxBlock == MRP1_MAX_BLOCK, "proto %u maxBlock %u", C.info.proto, C.info.maxBlock);
+#endif
     CHECK(strcmp(C.info.name, "MusashiRipper") == 0, "名前 %s", C.info.name);
     CHECK(C.info.systems == (1u << MRP1_SYS_GB), "対応機種のビット");
     CHECK(fk_now_ms >= 1500 && fk_now_ms < 2000, "送り直しで起動直後に通る（%u ms）", fk_now_ms);
@@ -275,15 +279,20 @@ static void t_protocol(void) {
     uint8_t b[6] = { MRP1_SPACE_SAVE, MRP1_MODE_WRITE, 0x00, 0x20, 0, 0 };
     mrp1c_call(&C, MRP1_BEGIN, b, 6, 500);
     static uint8_t p[5 + 1016];
+    uint16_t blk = C.info.maxBlock;
     p[0] = MRP1_SPACE_SAVE; p[1] = p[2] = p[3] = p[4] = 0;
-    memcpy(p + 5, data, 1016);
+    memcpy(p + 5, data, blk);
     fk.ramWrites = 0;
     before = C.resends;
     fk_drop_replies = 1;
-    rc = mrp1c_call(&C, MRP1_WRITE, p, 5 + 1016, 500);
+    rc = mrp1c_call(&C, MRP1_WRITE, p, (uint16_t)(5 + blk), 500);
     CHECK(rc == MRP1_OK, "答えが落ちた WRITE も送り直しで成功（%d）", rc);
     CHECK(C.resends == before + 1, "送り直しは 1 回");
-    CHECK(fk.ramWrites == 1016, "RAM に書いたのは 1 回分だけ（%u）", fk.ramWrites);
+    CHECK(fk.ramWrites == blk, "RAM に書いたのは 1 回分だけ（%u）", fk.ramWrites);
+    uint8_t over[7] = { MRP1_SPACE_ROM, 0, 0, 0, 0, 0, 0 };
+    over[5] = (uint8_t)(blk + 1); over[6] = (uint8_t)((blk + 1) >> 8);
+    mrp1c_abort(&C);
+    CHECK(mrp1c_call(&C, MRP1_READ, over, 7, 500) == MRP1_E_RANGE, "1 回の最大量を超える READ は範囲外");
     mrp1c_abort(&C);
 
     /* 枠の途中で黙ったら捨てる */
