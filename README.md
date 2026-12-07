@@ -14,8 +14,9 @@ MusashiRipper は、MusashiGB のための吸い出し機ファームウェア�
 | MBC3 / MBC30 | ○ | ○ | ○ | 読む |
 | MBC5（振動つき含む） | ○ | ○ | ○ | — |
 | MBC7（EEPROM） | ○ | ○ | ○ | — |
+| TAMA5（たまごっち） | ○ | ○（内部 RAM 32 バイト） | ✕（まだ） | ✕（まだ） |
 
-HuC1・HuC3・TAMA5・MMM01 は第 2 段、FC・SFC・MD は第 3 段の予定です。
+HuC1・HuC3・MMM01 と、TAMA5 の書き戻し・時計は第 2 段、FC・SFC・MD は第 3 段の予定です。
 
 ## 基板を作る
 
