@@ -7,7 +7,7 @@
 #define FAKE_CART_H
 #include <stdint.h>
 
-enum { FK_NONE, FK_MBC1, FK_MBC1M, FK_MBC2, FK_MBC3, FK_MBC30, FK_MBC5, FK_MBC7 };
+enum { FK_NONE, FK_MBC1, FK_MBC1M, FK_MBC2, FK_MBC3, FK_MBC30, FK_MBC5, FK_MBC7, FK_TAMA5 };
 
 typedef struct FakeCart {
     int present;
@@ -30,6 +30,12 @@ typedef struct FakeCart {
     int stuckBit;             /* >=0 なら RAM のこのビットが 0 に張り付く */
     uint32_t ramWrites;       /* RAM に書いた回数 */
     uint32_t busWrites;       /* カートに書いた回数（レジスタも RAM も全部） */
+    uint32_t romAreaWrites;   /* 0000-7FFF に書いた回数 */
+    /* TAMA5（たまごっち）：A001 でレジスタを選び、A000 で 4 ビットを読み書き。命令のあとしばらく忙しい */
+    uint8_t t5Reg, t5Regs[16], t5Ram[32], t5Data, t5Busy;
+    int t5Dead;               /* 1 なら、いつまでも用意ができない（壊れたカート） */
+    uint32_t t5RamWrites;     /* 内部 RAM に書く命令が動いた回数（0 でなければいけない） */
+    uint32_t t5RtcCmds;       /* 時計の命令が動いた回数（0 でなければいけない） */
     int motorOn;              /* MBC5 の振動が動いた回数 */
     int csMisuse;             /* /CS を下げずに A000-BFFF を触った回数 */
 } FakeCart;

@@ -324,10 +324,10 @@ static void t_unsupported(void) {
     CHECK(mrp1c_gb_info(&C, &gi) == 0 && gi.mapper == MRP1_GB_UNSUPPORTED, "HuC1 は見分けるが未対応");
     CHECK(mrp1c_read(&C, MRP1_SPACE_ROM, 0, 16, buf, 0) == MRP1_E_UNSUPPORTED, "未対応の ROM は読まない");
 
-    /* たまごっち（TAMA5、0xFD）：見分けるだけで、カートには何も書かない（2026-12-07、実機で挿した） */
-    fk_make_rom(FK_NONE, 0xFD, 0x04, 0x00, "TAMA5");
+    /* HuC3（0xFE）：見分けるだけで、カートには何も書かない（2026-12-07、実機でたまごっちを挿したときに気づいた） */
+    fk_make_rom(FK_NONE, 0xFE, 0x04, 0x02, "HUC3");
     connect_gb();
-    CHECK(mrp1c_gb_info(&C, &gi) == 0 && gi.mapper == MRP1_GB_UNSUPPORTED, "TAMA5 は見分けるが未対応");
+    CHECK(mrp1c_gb_info(&C, &gi) == 0 && gi.mapper == MRP1_GB_UNSUPPORTED, "HuC3 は見分けるが未対応");
     CHECK(mrp1c_read(&C, MRP1_SPACE_SAVE, 0, 16, buf, 0) == MRP1_E_UNSUPPORTED, "未対応のセーブは読まない");
     mrp1c_abort(&C);                                   /* やめる */
     mrp1c_select(&C, MRP1_SYS_GB);
@@ -379,6 +379,38 @@ static void t_power(void) {
           "対応していない機種では 5 V にしない");
 }
 
+/* たまごっち（TAMA5）：ROM と 32 バイトの内部 RAM を読むだけ。書く命令・時計の命令は出さない */
+static void t_tama5(void) {
+    fk_make_rom(FK_TAMA5, 0xFD, 0x04, 0x00, "GB TAMAGOTCHI 3");   /* 512 KB */
+    connect_gb();
+    Mrp1GbInfo gi;
+    CHECK(mrp1c_gb_info(&C, &gi) == 0 && gi.mapper == MRP1_GB_TAMA5, "TAMA5 を見分ける（%u）", gi.mapper);
+    CHECK(gi.romSize == 524288 && gi.saveSize == 32 && (gi.flags & MRP1_GBF_BATTERY) && !(gi.flags & MRP1_GBF_RTC),
+          "512 KB、セーブ 32 バイト、電池あり、時計はまだ出さない");
+    CHECK(mrp1c_read(&C, MRP1_SPACE_ROM, 0, gi.romSize, buf, 0) == 0 && memcmp(buf, fk.rom, gi.romSize) == 0,
+          "ROM 512 KB をバンク 0〜31 まで正しく読む");
+    CHECK(mrp1c_read(&C, MRP1_SPACE_SAVE, 0, 32, buf, 0) == 0 && memcmp(buf, fk.t5Ram, 32) == 0,
+          "内部 RAM 32 バイトを読む（忙しいあいだは待つ）");
+    CHECK(fk.t5RamWrites == 0 && fk.t5RtcCmds == 0, "書く命令も時計の命令も出していない（%u、%u）", fk.t5RamWrites, fk.t5RtcCmds);
+    CHECK(fk.romAreaWrites == 0, "0000-7FFF には一度も書かない（%u）", fk.romAreaWrites);
+    CHECK(mrp1c_read(&C, MRP1_SPACE_RTC, 0, 5, buf, 0) == MRP1_E_UNSUPPORTED, "時計はまだ読まない");
+    uint8_t b[6] = { MRP1_SPACE_SAVE, MRP1_MODE_WRITE, 32, 0, 0, 0 };
+    CHECK(mrp1c_call(&C, MRP1_BEGIN, b, 6, 500) == MRP1_E_UNSUPPORTED, "セーブの書き戻しは断る");
+    uint32_t w = fk.busWrites;
+    mrp1c_abort(&C);
+    fk_now_ms += 3100; mrp1_tick(fk_now_ms);
+    CHECK(fk.busWrites == w, "やめる・放置で 3.3 V にするときも書かない");
+    CHECK(fk.t5RamWrites == 0, "最後まで内部 RAM に書いていない");
+
+    /* 答えないカート：いつまでも用意ができなくても、止まらずに失敗を返す */
+    fk_make_rom(FK_TAMA5, 0xFD, 0x04, 0x00, "GB TAMAGOTCHI 3");
+    fk.t5Dead = 1;
+    connect_gb();
+    mrp1c_gb_info(&C, &gi);
+    CHECK(mrp1c_read(&C, MRP1_SPACE_SAVE, 0, 1, buf, 0) == MRP1_E_NO_CART, "答えないときはセーブ読みが失敗で返る");
+    CHECK(mrp1c_read(&C, MRP1_SPACE_ROM, 0x4000, 16, buf, 0) == MRP1_E_NO_CART, "答えないときは ROM のバンク切り替えも失敗で返る");
+}
+
 int main(void) {
     printf("MusashiRipper ファームウェアのテスト\n");
     t_hello();
@@ -390,6 +422,7 @@ int main(void) {
     t_session_order();
     t_protocol();
     t_unsupported();
+    t_tama5();
     t_power();
     CHECK(fk_power_violations == 0, "全部のテストで、5 V でないのにカートに触ったことはない（%d 回）", fk_power_violations);
     printf("%d 項目 OK、%d 項目 NG\n", npass, nfail);

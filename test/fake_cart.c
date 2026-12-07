@@ -55,6 +55,7 @@ void fk_make_rom(int kind, uint8_t type, uint8_t romCode, uint8_t ramCode, const
     static const uint32_t ramSizes[] = { 0, 2048, 8192, 32768, 131072, 65536 };
     fk.ramSize = ramCode < 6 ? ramSizes[ramCode] : 0;
     if (kind == FK_MBC2) fk.ramSize = 512;
+    if (kind == FK_TAMA5) { fk.ramSize = 0; for (int k = 0; k < 32; k++) fk.t5Ram[k] = (uint8_t)mix((uint32_t)k + 991); }
     if (kind == FK_MBC7) fk.ramSize = 0;
     if (kind == FK_NONE && fk.ramSize) fk.ramAlways = 1;
     for (uint32_t i = 0; i < fk.ramSize; i++) fk.ram[i] = (uint8_t)mix(i + 77);
@@ -94,6 +95,10 @@ uint8_t hal_gb_read(uint16_t a) {
     if (!fk_vcc5) fk_power_violations++;
     if (!fk.present) return 0xFF;
     if (a >= 0x8000) { fk.csMisuse++; return 0xFF; }
+    if (fk.kind == FK_TAMA5) {   /* バンク = (レジスタ 1 の bit0 << 4) | レジスタ 0 */
+        uint32_t b = a < 0x4000 ? 0 : (uint32_t)(((fk.t5Regs[1] & 1) << 4) | (fk.t5Regs[0] & 0x0F));
+        return fk.rom[(b % banks()) * 0x4000 + (a & 0x3FFF)];
+    }
     uint32_t b = a < 0x4000 ? rom_bank_lo() : rom_bank_hi();
     b %= banks();
     return fk.rom[b * 0x4000 + (a & 0x3FFF)];
@@ -104,6 +109,7 @@ static void mbc7_ee_clock(void);
 void hal_gb_write(uint16_t a, uint8_t v) {
     if (!fk_vcc5) fk_power_violations++;
     fk.busWrites++;
+    if (a < 0x8000) fk.romAreaWrites++;
     if (!fk.present) return;
     if (a >= 0x8000) { fk.csMisuse++; return; }
     switch (fk.kind) {
@@ -160,6 +166,14 @@ uint8_t hal_gb_read_ram(uint16_t a) {
     if (!fk_vcc5) fk_power_violations++;
     if (!fk.present) return 0xFF;
     if (a < 0xA000 || a >= 0xC000) return 0xFF;
+    if (fk.kind == FK_TAMA5) {
+        uint8_t r = fk.t5Reg, n;
+        if (r == 0x0A) { n = (fk.t5Dead || fk.t5Busy) ? 0x00 : 0x01; if (fk.t5Busy) fk.t5Busy--; }
+        else if (r == 0x0C) n = fk.t5Busy ? 0x0F : (fk.t5Data & 0x0F);         /* 忙しいあいだは中身がまだない */
+        else if (r == 0x0D) n = fk.t5Busy ? 0x0F : (uint8_t)(fk.t5Data >> 4);
+        else n = fk.t5Regs[r] & 0x0F;
+        return (uint8_t)(0xF0 | n);   /* 上の 4 ビットは浮いている */
+    }
     if (fk.kind == FK_MBC7) {
         if (!fk.ramEn || !fk.ram2 || a >= 0xB000) return 0xFF;
         if (((a >> 4) & 0xF) == 8) {
@@ -184,6 +198,19 @@ void hal_gb_write_ram(uint16_t a, uint8_t v) {
     fk.busWrites++;
     if (!fk.present) return;
     if (a < 0xA000 || a >= 0xC000) return;
+    if (fk.kind == FK_TAMA5) {
+        if (a & 1) { fk.t5Reg = v & 0x0F; return; }   /* A001：レジスタを選ぶ */
+        fk.t5Regs[fk.t5Reg] = v & 0x0F;                /* A000：4 ビットを書く */
+        if (fk.t5Reg == 0x07) {                        /* 命令が動く */
+            uint8_t addr = (uint8_t)(((fk.t5Regs[6] & 1) << 4) | fk.t5Regs[7]);
+            uint8_t cmd = (uint8_t)(fk.t5Regs[6] >> 1);
+            if (cmd == 0) { fk.t5Ram[addr] = (uint8_t)((fk.t5Regs[5] << 4) | fk.t5Regs[4]); fk.t5RamWrites++; }
+            else if (cmd == 1) fk.t5Data = fk.t5Ram[addr];
+            else fk.t5RtcCmds++;
+            fk.t5Busy = 3;                             /* 実物のマイコンのように、少し忙しい */
+        }
+        return;
+    }
     if (fk.kind == FK_MBC7) {
         if (!fk.ramEn || !fk.ram2 || a >= 0xB000) return;
         if (((a >> 4) & 0xF) != 8) return;
