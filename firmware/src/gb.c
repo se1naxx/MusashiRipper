@@ -87,7 +87,8 @@ uint8_t gb_detect(void) {
     case 0x0F: case 0x10: case 0x11: case 0x12: case 0x13: m = MRP1_GB_MBC3; break;
     case 0x19: case 0x1A: case 0x1B: case 0x1C: case 0x1D: case 0x1E: m = MRP1_GB_MBC5; break;
     case 0x22: m = MRP1_GB_MBC7; gb_cart.saveSize = 256; break;
-    default: break;   /* MMM01・MBC6・カメラ・TAMA5・HuC1・HuC3 は、まだ */
+    case 0xFD: m = MRP1_GB_TAMA5; gb_cart.saveSize = 32; break;   /* 時計（TC8521）は、まだ読まない */
+    default: break;   /* MMM01・MBC6・カメラ・HuC1・HuC3 は、まだ */
     }
     if (m == MRP1_GB_MBC1 || m == MRP1_GB_MBC3 || m == MRP1_GB_MBC5)
         if (t != 0x01 && t != 0x0F && t != 0x11 && t != 0x19 && t != 0x1C) gb_cart.saveSize = save_size_code(ramCode);
@@ -95,7 +96,7 @@ uint8_t gb_detect(void) {
     if (t >= 0x1C && t <= 0x1E) gb_cart.flags |= MRP1_GBF_RUMBLE;
     switch (t) {
     case 0x03: case 0x06: case 0x09: case 0x0D: case 0x0F: case 0x10: case 0x13:
-    case 0x1B: case 0x1E: case 0x22: case 0xFF: gb_cart.flags |= MRP1_GBF_BATTERY; break;
+    case 0x1B: case 0x1E: case 0x22: case 0xFD: case 0xFF: gb_cart.flags |= MRP1_GBF_BATTERY; break;
     }
     /* MBC30：MBC3 で、セーブ 64 KB か ROM 4 MB */
     if (m == MRP1_GB_MBC3 && (ramCode == 0x05 || romCode >= 0x07)) m = MRP1_GB_MBC30;
@@ -123,6 +124,41 @@ static uint8_t need_cart(void) {
 }
 
 /* ------------------------------------------------------------------ ROM */
+
+/* ------------------------------------------------------------------ TAMA5（たまごっち） */
+/* 手順は、リコが実機で吸い出した「GB TAMAGOTCHI 3」の ROM の中のゲーム自身の手順（バンク 0 の
+   $1A7D・$1A8C・$1AEA）と、MusashiGB のたまごっちの記録から。A000-BFFF は /CS を下げて触る。
+     A001 = レジスタを選ぶ、A000 = 選んだレジスタに 4 ビットを書く／読む（上の 4 ビットは浮いている）
+     用意（$1A7D）：A001←0x0A、A000 を読んで (値 & 3) == 1 になるまで待つ
+     ROM バンク（$1A8C）：用意 → レジスタ 0 ← 下 4 ビット、レジスタ 1 ← 上 1 ビット
+     内部 RAM を読む（$1AEA）：用意 → レジスタ 6 ← (場所の bit4) | 2、レジスタ 7 ← 場所の下 4 ビット
+       → 用意 → レジスタ 0x0D を読む（上 4 ビット）、レジスタ 0x0C を読む（下 4 ビット）
+   内部 RAM へ書く命令（レジスタ 6 の bit1 = 0）は使わない。時計（TC8521）も、まだ触らない。 */
+static void t5_set(uint8_t reg, uint8_t v) { hal_gb_write_ram(0xA001, reg); hal_gb_write_ram(0xA000, v); }
+static uint8_t t5_get(uint8_t reg) { hal_gb_write_ram(0xA001, reg); return (uint8_t)(hal_gb_read_ram(0xA000) & 0x0F); }
+static uint8_t t5_ready(void) {            /* 用意ができたら 1。50 ms か 5000 回見てもだめなら 0（止まらない） */
+    uint32_t t0 = hal_millis();
+    for (uint16_t tries = 0; tries < 5000u; tries++) {
+        if ((t5_get(0x0A) & 3) == 1) return 1;
+        if (hal_millis() - t0 > 50) return 0;
+    }
+    return 0;
+}
+static uint8_t t5_bank(uint8_t n) {
+    if (!t5_ready()) return 0;
+    t5_set(0x00, (uint8_t)(n & 0x0F));
+    t5_set(0x01, (uint8_t)((n >> 4) & 1));
+    return 1;
+}
+static uint8_t t5_read_ram(uint8_t a, uint8_t *v) {
+    if (!t5_ready()) return 0;
+    t5_set(0x06, (uint8_t)(((a >> 4) & 1) | 2));   /* bit1 = 1：読む命令 */
+    t5_set(0x07, (uint8_t)(a & 0x0F));             /* ここで命令が動く */
+    if (!t5_ready()) return 0;
+    uint8_t hi = t5_get(0x0D), lo = t5_get(0x0C);
+    *v = (uint8_t)((hi << 4) | lo);
+    return 1;
+}
 
 /* バンク n を見えるようにして、読む場所（0x0000 か 0x4000）を返す */
 static uint16_t rom_map(uint16_t n) {
@@ -156,7 +192,11 @@ static uint8_t read_rom(uint32_t addr, uint16_t len, uint8_t *out) {
     while (len) {
         uint16_t bank = (uint16_t)(addr >> 14), off = (uint16_t)(addr & 0x3FFF);
         uint16_t n = (uint16_t)(0x4000 - off); if (n > len) n = len;
-        uint16_t base = rom_map(bank);
+        uint16_t base;
+        if (gb_cart.mapper == MRP1_GB_TAMA5) {
+            base = bank ? 0x4000 : 0x0000;
+            if (bank && !t5_bank((uint8_t)bank)) { hal_gb_idle(); return MRP1_E_NO_CART; }   /* 答えない */
+        } else base = rom_map(bank);
         for (uint16_t i = 0; i < n; i++) *out++ = hal_gb_read((uint16_t)(base + off + i));
         addr += n; len = (uint16_t)(len - n);
     }
@@ -274,6 +314,12 @@ uint8_t gb_read(uint8_t space, uint32_t addr, uint16_t len, uint8_t *out) {
     if (ws.active) return MRP1_E_ORDER;
     if (gb_cart.saveSize == 0) return MRP1_E_UNSUPPORTED;
     if (addr > gb_cart.saveSize || len > gb_cart.saveSize - addr) return MRP1_E_RANGE;
+    if (gb_cart.mapper == MRP1_GB_TAMA5) {   /* MBC のレジスタは触らない（sram_open しない） */
+        for (uint16_t i = 0; i < len; i++)
+            if (!t5_read_ram((uint8_t)(addr + i), &out[i])) { hal_gb_idle(); return MRP1_E_NO_CART; }
+        hal_gb_idle();
+        return MRP1_OK;
+    }
     sram_open();
     if (gb_cart.mapper == MRP1_GB_MBC7) ee_read_bytes(addr, len, out);
     else { int cur = -1; for (uint16_t i = 0; i < len; i++) out[i] = sram_get(addr + i, &cur); }
@@ -287,6 +333,7 @@ uint8_t gb_begin(uint8_t space, uint8_t mode, uint32_t total) {
     if (mode != MRP1_MODE_WRITE) return MRP1_E_FORMAT;
     if (space != MRP1_SPACE_SAVE) return MRP1_E_UNSUPPORTED;   /* ROM と時計は書かない（時計は第 3 段） */
     if (gb_cart.saveSize == 0) return MRP1_E_UNSUPPORTED;
+    if (gb_cart.mapper == MRP1_GB_TAMA5) return MRP1_E_UNSUPPORTED;   /* たまごっちのセーブは、まだ書かない */
     if (total != gb_cart.saveSize) return MRP1_E_RANGE;
     ws.active = 1; ws.next = 0; ws.total = total; ws.mism = 0;
 #ifndef MR_CHIBI
@@ -380,7 +427,7 @@ uint8_t gb_commit(uint16_t *mismatch) {
 void gb_abort(void) {
     ws.active = 0;
     /* 見分けた結果、まだ対応していないカート（TAMA5・HuC3 など）には何も書かない */
-    if (gb_cart.valid && gb_cart.mapper == MRP1_GB_UNSUPPORTED) { hal_gb_idle(); return; }
+    if (gb_cart.valid && (gb_cart.mapper == MRP1_GB_UNSUPPORTED || gb_cart.mapper == MRP1_GB_TAMA5)) { hal_gb_idle(); return; }
     uint8_t m = gb_cart.valid ? gb_cart.mapper : MRP1_GB_UNSUPPORTED;
     if (m == MRP1_GB_MBC7) ee_out(0x00);
     W(0x0000, 0x00);

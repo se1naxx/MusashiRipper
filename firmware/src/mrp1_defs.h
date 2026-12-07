@@ -82,6 +82,7 @@
 #define MRP1_GB_MBC30  5
 #define MRP1_GB_MBC5   6
 #define MRP1_GB_MBC7   7
+#define MRP1_GB_TAMA5  8   /* たまごっち（BANDAI TAMA5）：ROM と、32 バイトの内部 RAM を読むだけ */
 #define MRP1_GB_UNSUPPORTED 0xFF
 
 /* GB の印（CART_INFO） */
