@@ -20,6 +20,7 @@ extern GbCart gb_cart;
 
 /* 戻り値はすべて MRP1 の結果コード */
 void    gb_reset(void);    /* カートに /RES を入れる（本物のゲームボーイが電源を入れるときと同じ） */
+void    gb_forget(void);   /* GB を選び直したとき：前のカートの覚えを捨てる */
 uint8_t gb_detect(void);                                  /* ヘッダーを読んで gb_cart を埋める */
 uint8_t gb_read(uint8_t space, uint32_t addr, uint16_t len, uint8_t *out);
 uint8_t gb_begin(uint8_t space, uint8_t mode, uint32_t total);
