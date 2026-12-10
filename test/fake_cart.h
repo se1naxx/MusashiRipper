@@ -36,6 +36,7 @@ typedef struct FakeCart {
     int t5Dead;               /* 1 なら、いつまでも用意ができない（壊れたカート） */
     uint32_t t5RamWrites;     /* 内部 RAM に書く命令が動いた回数（0 でなければいけない） */
     uint32_t t5RtcCmds;       /* 時計の命令が動いた回数（0 でなければいけない） */
+    uint32_t resets;          /* /RES を入れた回数 */
     int motorOn;              /* MBC5 の振動が動いた回数 */
     int csMisuse;             /* /CS を下げずに A000-BFFF を触った回数 */
 } FakeCart;
