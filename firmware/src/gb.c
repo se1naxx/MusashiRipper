@@ -67,6 +67,9 @@ static uint32_t mm_sum(uint16_t base) {
 }
 
 void gb_reset(void) { hal_gb_reset(); mm_state = 0; }
+/* GB を選び直した：カートが差し替えられたかもしれないので、前のカートの覚えを捨てる。
+   （切り替えたままの MMM01 なら、gb_detect で MBC1 に見えて /RES が入る） */
+void gb_forget(void) { mm_state = 0; gb_cart.valid = 0; }
 
 static void reset_regs(void) {
     /* RAM を閉じ、MBC1 の切り替えを 0 に（ほかの基板でも害のない書き込み） */
@@ -86,6 +89,10 @@ uint8_t gb_detect(void) {
     for (uint8_t i = 0; i < 80; i++) gb_cart.header[i] = hal_gb_read((uint16_t)(0x0100 + i));
     const uint8_t *h = gb_cart.header;
     if (!header_sum_ok(h) || (h[0x47] >= 0x01 && h[0x47] <= 0x03)) {
+        /* /RES も入れる。MMM01 は /RES がないと電源を入れたときの状態に戻らず、メニューではなく
+           1 本目のゲーム（MBC1 に見える）が見えることがある（2026-12-11、桃太郎コレクション2 で電撃2 が見えた）。
+           時計つきのカート（MBC3 など）には入れない：クリスタルで、/RES のたびに時計が 0 に戻った（2026-12-11）。 */
+        hal_gb_reset();
         reset_regs();
         for (uint8_t i = 0; i < 80; i++) gb_cart.header[i] = hal_gb_read((uint16_t)(0x0100 + i));
     }
@@ -217,7 +224,7 @@ static uint16_t rom_map(uint16_t n) {
 
 static uint8_t mm_enter(uint8_t want) {
     if (mm_state == want) return MRP1_OK;
-    if (mm_state) { hal_gb_reset(); mm_state = 0; }
+    hal_gb_reset(); mm_state = 0;   /* 前にだれかが切り替えたかもしれないので、いつも入れる（MMM01 に時計はない） */
     if (want == 1) {
         uint32_t lo = mm_sum(0x0000), hi = mm_sum(0x4000);   /* 切り替え前：メニュー */
         W(0x2000, 0x01); W(0x6000, 0x40); W(0x4000, 0x00); W(0x0000, 0x40);

@@ -88,11 +88,8 @@ static void handle(uint8_t seq, uint8_t cmd, const uint8_t *p, uint16_t n) {
         /* GB：ここで初めて 5 V にする。PC は、GBA のカートではないことを人に確かめてから送る */
         if (selected == MRP1_SYS_GB) gb_abort();
         else { if (selected) power_off(); hal_gb_power(1); }
-        /* 本物のゲームボーイと同じく /RES を入れる。MMM01 は、これがないと電源を入れたときの状態に戻らず、
-           メニューではなく途中のゲームが見えることがある（2026-12-11、桃太郎コレクション2 で電撃2 が見えた） */
-        gb_reset();
         selected = MRP1_SYS_GB;
-        gb_cart.valid = 0;
+        gb_forget();
         break;
     case MRP1_CART_INFO:
         if (n != 0) { st = MRP1_E_FORMAT; break; }
