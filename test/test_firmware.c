@@ -204,6 +204,14 @@ static void t_rtc(void) {
     CHECK(fk.latches == 1, "0→1 で 1 回写し取る（%d）", fk.latches);
     CHECK(!fk.ramEn && fk.ramBank == 0, "読んだあと時計とバンクを閉じる");
     CHECK(fk.csMisuse == 0, "時計は /CS を下げて読む");
+    CHECK(fk.rtcMissed == 0, "時計まわりは 4 µs 以上あけて触る（届かなかった %d 回）", fk.rtcMissed);
+
+    /* 2026-12-07〜09 の実機：最初は 0:00:00、進み方がばらばら。時計が進んだら、読むたびに今の時刻が出ること */
+    uint8_t live2[5] = { 13, 52, 1, 0x01, 0x01 };
+    memcpy(fk.rtcLive, live2, 5);
+    rc = mrp1c_read(&C, MRP1_SPACE_RTC, 0, 5, r, 0);
+    CHECK(rc == 0 && memcmp(r, live2, 5) == 0, "2 回目も今の時刻（%u:%u:%u）", r[2], r[1], r[0]);
+    CHECK(fk.latches == 2 && fk.rtcMissed == 0, "2 回目も写し取れた（%d 回、届かなかった %d 回）", fk.latches, fk.rtcMissed);
     rc = mrp1c_read(&C, MRP1_SPACE_RTC, 3, 3, r, 0);
     CHECK(rc == MRP1_E_RANGE, "時計の外は範囲外");
     fk_make_rom(FK_MBC5, 0x1B, 0x05, 0x02, "NOCLOCK");

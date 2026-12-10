@@ -21,6 +21,8 @@ typedef struct FakeCart {
     uint32_t bank1, bank2, romHi, ramBank;
     /* 時計（MBC3） */
     uint8_t rtcLive[5], rtcLatched[5]; int latchPrev; int latches;
+    /* MBC3 の時計は遅い：時計まわりの読み書きは、前の読み書きから 4 µs あけないと受け付けない（Pan Docs） */
+    uint64_t rtcLastUs; int rtcMissed;   /* 受け付けなかった回数 */
     /* MBC7 の EEPROM */
     uint16_t ee[128];
     int eeCs, eeClk, eeDi, eeDo, eeState, eeBits, eeOp, eeAddr, eeWen, eeBusy;
@@ -56,6 +58,7 @@ extern FakeCart fk;
 extern uint32_t fk_now_ms;   /* 偽の時計 */
 extern uint8_t fk_uart[1 << 22]; extern uint32_t fk_uart_len;   /* 吸い出し機が送ったバイト */
 extern int fk_drop_replies;
+extern uint64_t fk_us;        /* 偽の µs の時計（hal_delay_us で進む。バスの読み書きでは進まない＝いちばん厳しく見る） */
 /* カートの電圧（基板の状態なので、カートを替えても残る） */
 extern int fk_vcc5;              /* 1 = 5 V、0 = 3.3 V */
 extern int fk_power_ons, fk_power_offs;   /* 3.3→5 V、5→3.3 V に切り替えた回数 */
