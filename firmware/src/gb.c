@@ -302,19 +302,27 @@ static void ee_read_bytes(uint32_t addr, uint16_t len, uint8_t *out) {
 
 /* ------------------------------------------------------------------ 時計（MBC3） */
 
+/* MBC3 の時計は、カートの遅い時計の回路で動いている。Pan Docs（MBC3）：時計まわりの読み書きは、
+   1 回ごとに 4 µs あけること。2026-12-07〜09 の実機で、0.1.0 は「有効・0 を書く・1 を書く」を続けて
+   出していたため写し取り（ラッチ）が届かず、最初はいつも 0:00:00、進み方もばらばらだった。
+   ここでは余裕を見て、1 回ごとに 50 µs あける（32.768 kHz の 1 周期 ≒ 30.5 µs より長く）。 */
+#define RTC_GAP_US 50u
+static void rtc_w(uint16_t a, uint8_t v) { W(a, v); hal_delay_us(RTC_GAP_US); }
+
 static uint8_t read_rtc(uint32_t addr, uint16_t len, uint8_t *out) {
     if (!(gb_cart.flags & MRP1_GBF_RTC)) return MRP1_E_UNSUPPORTED;
     if (addr > 5 || len > 5 - addr) return MRP1_E_RANGE;
-    W(0x0000, 0x0A);
-    W(0x6000, 0x00); W(0x6000, 0x01);   /* 0 → 1 で写し取る */
-    hal_delay_us(10);
+    hal_delay_us(RTC_GAP_US);           /* 前の読み書き（ヘッダーなど）からもあける */
+    rtc_w(0x0000, 0x0A);
+    rtc_w(0x6000, 0x00);                /* 0 → 1 で写し取る */
+    rtc_w(0x6000, 0x01);
     for (uint16_t i = 0; i < len; i++) {
-        W(0x4000, (uint8_t)(0x08 + addr + i));
-        hal_delay_us(10);
+        rtc_w(0x4000, (uint8_t)(0x08 + addr + i));
         out[i] = hal_gb_read_ram(0xA000);   /* SRAM と同じく /CS を下げて読む */
+        hal_delay_us(RTC_GAP_US);
     }
-    W(0x4000, 0x00);
-    W(0x0000, 0x00);
+    rtc_w(0x4000, 0x00);
+    rtc_w(0x0000, 0x00);
     hal_gb_idle();
     return MRP1_OK;
 }
