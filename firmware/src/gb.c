@@ -92,7 +92,9 @@ uint8_t gb_detect(void) {
     case 0x19: case 0x1A: case 0x1B: case 0x1C: case 0x1D: case 0x1E: m = MRP1_GB_MBC5; break;
     case 0x22: m = MRP1_GB_MBC7; gb_cart.saveSize = 256; break;
     case 0xFD: m = MRP1_GB_TAMA5; gb_cart.saveSize = 32; break;   /* 時計（TC8521）は、まだ読まない */
-    default: break;   /* MMM01・MBC6・カメラ・HuC1・HuC3 は、まだ */
+    case 0xFE: m = MRP1_GB_HUC3; gb_cart.saveSize = save_size_code(ramCode); break;   /* 時計は、まだ読まない */
+    case 0xFF: m = MRP1_GB_HUC1; gb_cart.saveSize = save_size_code(ramCode); break;
+    default: break;   /* MMM01・MBC6・カメラは、まだ */
     }
     if (m == MRP1_GB_MBC1 || m == MRP1_GB_MBC3 || m == MRP1_GB_MBC5)
         if (t != 0x01 && t != 0x0F && t != 0x11 && t != 0x19 && t != 0x1C) gb_cart.saveSize = save_size_code(ramCode);
@@ -100,7 +102,7 @@ uint8_t gb_detect(void) {
     if (t >= 0x1C && t <= 0x1E) gb_cart.flags |= MRP1_GBF_RUMBLE;
     switch (t) {
     case 0x03: case 0x06: case 0x09: case 0x0D: case 0x0F: case 0x10: case 0x13:
-    case 0x1B: case 0x1E: case 0x22: case 0xFD: case 0xFF: gb_cart.flags |= MRP1_GBF_BATTERY; break;
+    case 0x1B: case 0x1E: case 0x22: case 0xFD: case 0xFE: case 0xFF: gb_cart.flags |= MRP1_GBF_BATTERY; break;
     }
     /* MBC30：MBC3 で、セーブ 64 KB か ROM 4 MB */
     if (m == MRP1_GB_MBC3 && (ramCode == 0x05 || romCode >= 0x07)) m = MRP1_GB_MBC30;
@@ -187,6 +189,8 @@ static uint16_t rom_map(uint16_t n) {
     case MRP1_GB_MBC30: W(0x2000, (uint8_t)(n & 0xFF)); return 0x4000;
     case MRP1_GB_MBC5:  W(0x2000, (uint8_t)(n & 0xFF)); W(0x3000, (uint8_t)((n >> 8) & 1)); return 0x4000;
     case MRP1_GB_MBC7:  W(0x2000, (uint8_t)(n & 0x7F)); return 0x4000;
+    case MRP1_GB_HUC1:  W(0x2000, (uint8_t)(n & 0x3F)); return 0x4000;
+    case MRP1_GB_HUC3:  W(0x2000, (uint8_t)(n & 0x7F)); return 0x4000;
     default:            return 0x4000;   /* ROM のみ：バンク 1 */
     }
 }
@@ -211,7 +215,13 @@ static uint8_t read_rom(uint32_t addr, uint16_t len, uint8_t *out) {
 
 /* ------------------------------------------------------------------ SRAM */
 
+/* HuC1・HuC3 の 0x0000 は「RAM を開く」ではなく、A000-BFFF に何をつなぐかを選ぶ（Pan Docs）。
+     HuC1：0x0E = 赤外線、それ以外 = RAM。RAM は閉じられない。0x0A（ゲーム自身も $0787 で使う）で RAM。
+     HuC3：0x0 = RAM 読むだけ、0xA = RAM 読み書き、0xB・0xC・0xD = 時計、0xE = 赤外線。
+           読むときは 0x0（ゲーム自身も $03D5 で使う）。書き換えられないので、間違って書いても安全。
+   どちらも 0x0E（赤外線）と、HuC3 の 0xB-0xD（時計）は決して書かない。 */
 static void sram_open(void) {
+    if (gb_cart.mapper == MRP1_GB_HUC3) { W(0x0000, 0x00); return; }
     W(0x0000, 0x0A);
     if (gb_cart.mapper == MRP1_GB_MBC7) W(0x4000, 0x40);
 }
@@ -219,13 +229,14 @@ static void sram_close(void) {
     uint8_t m = gb_cart.mapper;
     W(0x0000, 0x00);
     if (m == MRP1_GB_MBC1 || m == MRP1_GB_MBC1M) { W(0x6000, 0x00); W(0x4000, 0x00); }
-    else if (m == MRP1_GB_MBC3 || m == MRP1_GB_MBC30 || m == MRP1_GB_MBC5 || m == MRP1_GB_MBC7) W(0x4000, 0x00);
+    else if (m == MRP1_GB_MBC3 || m == MRP1_GB_MBC30 || m == MRP1_GB_MBC5 || m == MRP1_GB_MBC7
+             || m == MRP1_GB_HUC1 || m == MRP1_GB_HUC3) W(0x4000, 0x00);
     hal_gb_idle();
 }
 static void sram_bank(uint8_t b) {
     switch (gb_cart.mapper) {
     case MRP1_GB_MBC1: case MRP1_GB_MBC1M: W(0x6000, 0x01); W(0x4000, (uint8_t)(b & 3)); break;
-    case MRP1_GB_MBC3:  W(0x4000, (uint8_t)(b & 3)); break;
+    case MRP1_GB_MBC3: case MRP1_GB_HUC1: case MRP1_GB_HUC3: W(0x4000, (uint8_t)(b & 3)); break;
     case MRP1_GB_MBC30: W(0x4000, (uint8_t)(b & 7)); break;
     case MRP1_GB_MBC5:  W(0x4000, (uint8_t)(b & ((gb_cart.flags & MRP1_GBF_RUMBLE) ? 0x07 : 0x0F))); break;
     default: break;
@@ -337,7 +348,8 @@ uint8_t gb_begin(uint8_t space, uint8_t mode, uint32_t total) {
     if (mode != MRP1_MODE_WRITE) return MRP1_E_FORMAT;
     if (space != MRP1_SPACE_SAVE) return MRP1_E_UNSUPPORTED;   /* ROM と時計は書かない（時計は第 3 段） */
     if (gb_cart.saveSize == 0) return MRP1_E_UNSUPPORTED;
-    if (gb_cart.mapper == MRP1_GB_TAMA5) return MRP1_E_UNSUPPORTED;   /* たまごっちのセーブは、まだ書かない */
+    if (gb_cart.mapper == MRP1_GB_TAMA5 || gb_cart.mapper == MRP1_GB_HUC1 || gb_cart.mapper == MRP1_GB_HUC3)
+        return MRP1_E_UNSUPPORTED;   /* たまごっち・HuC1・HuC3 のセーブは、まだ書かない */
     if (total != gb_cart.saveSize) return MRP1_E_RANGE;
     ws.active = 1; ws.next = 0; ws.total = total; ws.mism = 0;
 #ifndef MR_CHIBI
@@ -430,7 +442,7 @@ uint8_t gb_commit(uint16_t *mismatch) {
 
 void gb_abort(void) {
     ws.active = 0;
-    /* 見分けた結果、まだ対応していないカート（TAMA5・HuC3 など）には何も書かない */
+    /* 見分けた結果、まだ対応していないカート（MMM01 など）と TAMA5 には何も書かない */
     if (gb_cart.valid && (gb_cart.mapper == MRP1_GB_UNSUPPORTED || gb_cart.mapper == MRP1_GB_TAMA5)) { hal_gb_idle(); return; }
     uint8_t m = gb_cart.valid ? gb_cart.mapper : MRP1_GB_UNSUPPORTED;
     if (m == MRP1_GB_MBC7) ee_out(0x00);
@@ -440,7 +452,7 @@ void gb_abort(void) {
     case MRP1_GB_MBC2: W(0x2100, 0x01); break;
     case MRP1_GB_MBC3: case MRP1_GB_MBC30: W(0x4000, 0x00); W(0x2000, 0x01); break;
     case MRP1_GB_MBC5: W(0x4000, 0x00); W(0x3000, 0x00); W(0x2000, 0x01); break;
-    case MRP1_GB_MBC7: W(0x4000, 0x00); W(0x2000, 0x01); break;
+    case MRP1_GB_MBC7: case MRP1_GB_HUC1: case MRP1_GB_HUC3: W(0x4000, 0x00); W(0x2000, 0x01); break;
     default: break;
     }
     hal_gb_idle();

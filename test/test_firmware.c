@@ -318,16 +318,16 @@ static void t_protocol(void) {
 }
 
 static void t_unsupported(void) {
-    fk_make_rom(FK_NONE, 0xFF, 0x05, 0x02, "HUC1");   /* HuC1：まだ */
+    fk_make_rom(FK_NONE, 0xFC, 0x05, 0x04, "CAMERA");   /* ポケットカメラ：まだ */
     connect_gb();
     Mrp1GbInfo gi;
-    CHECK(mrp1c_gb_info(&C, &gi) == 0 && gi.mapper == MRP1_GB_UNSUPPORTED, "HuC1 は見分けるが未対応");
+    CHECK(mrp1c_gb_info(&C, &gi) == 0 && gi.mapper == MRP1_GB_UNSUPPORTED, "カメラは見分けるが未対応");
     CHECK(mrp1c_read(&C, MRP1_SPACE_ROM, 0, 16, buf, 0) == MRP1_E_UNSUPPORTED, "未対応の ROM は読まない");
 
-    /* HuC3（0xFE）：見分けるだけで、カートには何も書かない（2026-12-07、実機でたまごっちを挿したときに気づいた） */
-    fk_make_rom(FK_NONE, 0xFE, 0x04, 0x02, "HUC3");
+    /* MMM01（0x0B）：見分けるだけで、カートには何も書かない（一度切り替えると電源を切るまで戻らないため） */
+    fk_make_rom(FK_NONE, 0x0B, 0x04, 0x02, "MMM01");
     connect_gb();
-    CHECK(mrp1c_gb_info(&C, &gi) == 0 && gi.mapper == MRP1_GB_UNSUPPORTED, "HuC3 は見分けるが未対応");
+    CHECK(mrp1c_gb_info(&C, &gi) == 0 && gi.mapper == MRP1_GB_UNSUPPORTED, "MMM01 は見分けるが未対応");
     CHECK(mrp1c_read(&C, MRP1_SPACE_SAVE, 0, 16, buf, 0) == MRP1_E_UNSUPPORTED, "未対応のセーブは読まない");
     mrp1c_abort(&C);                                   /* やめる */
     mrp1c_select(&C, MRP1_SYS_GB);
@@ -428,6 +428,40 @@ static void t_reset(void) {
     CHECK(memcmp(gi.header, fk.rom + 0x100, 80) == 0, "/RES のあと、本当のヘッダーを読む");
 }
 
+/* HuC1（ポケモンカードGB）・HuC3（ロボットポンコッツ）：ROM とセーブを読む。
+   0x0000 は A000-BFFF の行き先を選ぶので、赤外線（0x0E）と HuC3 の時計（0xB-0xD）は一度も選ばない。
+   HuC3 は「読むだけ」（0x0）で開き、読み書き（0xA）も選ばない。 */
+static void t_huc(void) {
+    static const struct { const char *name; int kind; uint8_t type, romCode, mapper; } hc[] = {
+        { "HuC1（ポケモンカードGB）",     FK_HUC1, 0xFF, 0x05, MRP1_GB_HUC1 },
+        { "HuC3（ロボットポンコッツ）",   FK_HUC3, 0xFE, 0x05, MRP1_GB_HUC3 },
+        { "HuC3 2 MB",                    FK_HUC3, 0xFE, 0x06, MRP1_GB_HUC3 },
+    };
+    for (unsigned i = 0; i < sizeof hc / sizeof hc[0]; i++) {
+        fk_make_rom(hc[i].kind, hc[i].type, hc[i].romCode, 0x03, "HUC");   /* セーブ 32 KB（4 バンク） */
+        connect_gb();
+        Mrp1GbInfo gi;
+        CHECK(mrp1c_gb_info(&C, &gi) == 0 && gi.mapper == hc[i].mapper, "%s：見分ける（%u）", hc[i].name, gi.mapper);
+        CHECK(gi.romSize == fk.romSize && gi.saveSize == 32768 && gi.flags == MRP1_GBF_BATTERY,
+              "%s：ROM %u、セーブ 32 KB、電池あり、時計は出さない（%u、%02X）", hc[i].name, gi.romSize, gi.saveSize, gi.flags);
+        int rc = mrp1c_read(&C, MRP1_SPACE_ROM, 0, gi.romSize, buf, 0);
+        CHECK(rc == 0 && memcmp(buf, fk.rom, gi.romSize) == 0, "%s：ROM が 1 バイトも違わない（%d）", hc[i].name, rc);
+        rc = mrp1c_read(&C, MRP1_SPACE_SAVE, 0, 32768, buf, 0);
+        CHECK(rc == 0 && memcmp(buf, fk.ram, 32768) == 0, "%s：セーブ 4 バンクを正しく読む（%d）", hc[i].name, rc);
+        rc = mrp1c_read(&C, MRP1_SPACE_SAVE, 0x5FF0, 32, buf, 0);
+        CHECK(rc == 0 && memcmp(buf, fk.ram + 0x5FF0, 32) == 0, "%s：バンクの境目をまたいで読む", hc[i].name);
+        CHECK(mrp1c_read(&C, MRP1_SPACE_RTC, 0, 5, buf, 0) == MRP1_E_UNSUPPORTED, "%s：時計はまだ読まない", hc[i].name);
+        uint8_t b[6] = { MRP1_SPACE_SAVE, MRP1_MODE_WRITE, 0x00, 0x80, 0, 0 };
+        CHECK(mrp1c_call(&C, MRP1_BEGIN, b, 6, 500) == MRP1_E_UNSUPPORTED, "%s：セーブの書き戻しはまだ断る", hc[i].name);
+        mrp1c_abort(&C);
+        fk_now_ms += 3100; mrp1_tick(fk_now_ms);
+        CHECK(fk.irSelects == 0, "%s：赤外線を一度も選ばない（%u）", hc[i].name, fk.irSelects);
+        CHECK(fk.hucRtcSelects == 0 && fk.hucRwSelects == 0, "%s：時計も読み書きも選ばない（%u、%u）", hc[i].name, fk.hucRtcSelects, fk.hucRwSelects);
+        CHECK(fk.ramWrites == 0 && fk.hucIgnoredWrites == 0, "%s：セーブに一度も書かない（%u、%u）", hc[i].name, fk.ramWrites, fk.hucIgnoredWrites);
+        CHECK(fk.csMisuse == 0, "%s：/CS を下げずに A000-BFFF を触っていない", hc[i].name);
+    }
+}
+
 int main(void) {
     printf("MusashiRipper ファームウェアのテスト\n");
     t_hello();
@@ -440,6 +474,7 @@ int main(void) {
     t_protocol();
     t_unsupported();
     t_tama5();
+    t_huc();
     t_power();
     t_reset();
     CHECK(fk_power_violations == 0, "全部のテストで、5 V でないのにカートに触ったことはない（%d 回）", fk_power_violations);

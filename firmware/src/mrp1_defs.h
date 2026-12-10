@@ -83,6 +83,8 @@
 #define MRP1_GB_MBC5   6
 #define MRP1_GB_MBC7   7
 #define MRP1_GB_TAMA5  8   /* たまごっち（BANDAI TAMA5）：ROM と、32 バイトの内部 RAM を読むだけ */
+#define MRP1_GB_HUC1   9   /* ハドソン HuC1（ポケモンカードGB など）：ROM とセーブを読むだけ。赤外線は使わない */
+#define MRP1_GB_HUC3  10   /* ハドソン HuC3（ロボットポンコッツ など）：ROM とセーブを読むだけ。時計と赤外線は使わない */
 #define MRP1_GB_UNSUPPORTED 0xFF
 
 /* GB の印（CART_INFO） */
