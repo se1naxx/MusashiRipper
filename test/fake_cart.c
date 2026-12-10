@@ -57,6 +57,7 @@ void fk_make_rom(int kind, uint8_t type, uint8_t romCode, uint8_t ramCode, const
     if (kind == FK_MBC2) fk.ramSize = 512;
     if (kind == FK_TAMA5) { fk.ramSize = 0; for (int k = 0; k < 32; k++) fk.t5Ram[k] = (uint8_t)mix((uint32_t)k + 991); }
     if (kind == FK_MBC7) fk.ramSize = 0;
+    if (kind == FK_HUC1 || kind == FK_HUC3) fk.hucMode = 0x0E;   /* 電源を入れたときの状態は当てにしない */
     if (kind == FK_NONE && fk.ramSize) fk.ramAlways = 1;
     for (uint32_t i = 0; i < fk.ramSize; i++) fk.ram[i] = (uint8_t)mix(i + 77);
     if (kind == FK_MBC2) for (uint32_t i = 0; i < 512; i++) fk.ram[i] &= 0x0F;
@@ -141,6 +142,16 @@ void hal_gb_write(uint16_t a, uint8_t v) {
         else if (a < 0x4000) fk.romHi = v & 1;
         else if (a < 0x6000) { fk.ramBank = v & 0x0F; if (fk.rumble && (v & 0x08)) fk.motorOn++; }
         return;
+    case FK_HUC1: case FK_HUC3:
+        if (a < 0x2000) {
+            fk.hucMode = v & 0x0F;
+            if (fk.hucMode == 0x0E) fk.irSelects++;
+            if (fk.kind == FK_HUC3 && fk.hucMode >= 0x0B && fk.hucMode <= 0x0D) fk.hucRtcSelects++;
+            if (fk.kind == FK_HUC3 && fk.hucMode == 0x0A) fk.hucRwSelects++;
+        }
+        else if (a < 0x4000) fk.bank1 = v & (fk.kind == FK_HUC1 ? 0x3F : 0x7F);
+        else if (a < 0x6000) fk.ramBank = v & 3;
+        return;
     case FK_MBC7:
         if (a < 0x2000) fk.ramEn = v == 0x0A;
         else if (a < 0x4000) fk.bank1 = v & 0x7F;
@@ -156,6 +167,7 @@ static uint8_t *ram_ptr(uint16_t a) {
     else {
         uint32_t bank = 0;
         if (fk.kind == FK_MBC1 || fk.kind == FK_MBC1M) bank = fk.mode ? fk.bank2 : 0;
+        else if (fk.kind == FK_HUC1 || fk.kind == FK_HUC3) bank = fk.ramBank;
         else if (fk.kind == FK_MBC3 || fk.kind == FK_MBC30 || fk.kind == FK_MBC5) bank = fk.ramBank & ((fk.kind == FK_MBC5 && !fk.rumble) ? 0x0F : 0x07);
         off = bank * 0x2000 + (a & 0x1FFF);
     }
@@ -181,6 +193,14 @@ uint8_t hal_gb_read_ram(uint16_t a) {
             return (uint8_t)((fk.eeCs ? 0x80 : 0) | (fk.eeClk ? 0x40 : 0) | (fk.eeDi ? 2 : 0) | (fk.eeDo ? 1 : 0));
         }
         return 0xFF;
+    }
+    if (fk.kind == FK_HUC1 || fk.kind == FK_HUC3) {
+        uint8_t md = fk.hucMode;
+        int ram = fk.kind == FK_HUC1 ? md != 0x0E : (md == 0x00 || md == 0x0A);
+        if (md == 0x0E) return 0xC0;            /* 赤外線：光なし */
+        if (!ram) return fk.kind == FK_HUC3 && md == 0x0D ? 0x01 : 0xFF;
+        uint8_t *p = ram_ptr(a);
+        return p ? *p : 0xFF;
     }
     if (!fk.ramAlways && !fk.ramEn) return 0xFF;
     if ((fk.kind == FK_MBC3 || fk.kind == FK_MBC30) && fk.ramBank >= 0x08) {
@@ -222,6 +242,15 @@ void hal_gb_write_ram(uint16_t a, uint8_t v) {
             if (clk && !fk.eeClk) mbc7_ee_clock();
         }
         fk.eeCs = cs; fk.eeClk = clk; fk.eeDi = di;
+        return;
+    }
+    if (fk.kind == FK_HUC1 || fk.kind == FK_HUC3) {
+        uint8_t md = fk.hucMode;
+        int rw = fk.kind == FK_HUC1 ? md != 0x0E : md == 0x0A;
+        if (!rw) { fk.hucIgnoredWrites++; return; }
+        uint8_t *p = ram_ptr(a);
+        if (!p) return;
+        *p = v; fk.ramWrites++;
         return;
     }
     if (!fk.ramAlways && !fk.ramEn) return;

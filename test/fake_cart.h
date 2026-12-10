@@ -7,7 +7,7 @@
 #define FAKE_CART_H
 #include <stdint.h>
 
-enum { FK_NONE, FK_MBC1, FK_MBC1M, FK_MBC2, FK_MBC3, FK_MBC30, FK_MBC5, FK_MBC7, FK_TAMA5 };
+enum { FK_NONE, FK_MBC1, FK_MBC1M, FK_MBC2, FK_MBC3, FK_MBC30, FK_MBC5, FK_MBC7, FK_TAMA5, FK_HUC1, FK_HUC3 };
 
 typedef struct FakeCart {
     int present;
@@ -36,6 +36,12 @@ typedef struct FakeCart {
     int t5Dead;               /* 1 なら、いつまでも用意ができない（壊れたカート） */
     uint32_t t5RamWrites;     /* 内部 RAM に書く命令が動いた回数（0 でなければいけない） */
     uint32_t t5RtcCmds;       /* 時計の命令が動いた回数（0 でなければいけない） */
+    /* HuC1・HuC3：0x0000 に書いた値で、A000-BFFF に何がつながるかが決まる */
+    uint8_t hucMode;          /* 最後に 0x0000 に書いた値（下 4 ビット） */
+    uint32_t irSelects;       /* 赤外線を選んだ回数（0 でなければいけない） */
+    uint32_t hucRtcSelects;   /* HuC3 の時計を選んだ回数（0 でなければいけない） */
+    uint32_t hucRwSelects;    /* HuC3 の RAM 読み書きを選んだ回数（読むだけなら 0） */
+    uint32_t hucIgnoredWrites;   /* 書けない状態で A000-BFFF に書いた回数 */
     int motorOn;              /* MBC5 の振動が動いた回数 */
     int csMisuse;             /* /CS を下げずに A000-BFFF を触った回数 */
 } FakeCart;
