@@ -118,6 +118,14 @@ static void vsel(int five) {
     else PORTD &= (uint8_t)~(1 << PIN_VSEL);
 }
 
+void hal_gb_reset(void) {
+    hal_gb_idle();
+    PORTE &= (uint8_t)~(1 << PIN_RES);
+    for (uint8_t i = 0; i < 20; i++) _delay_ms(1);   /* 20 ms LOW */
+    PORTE |= (1 << PIN_RES);
+    for (uint8_t i = 0; i < 20; i++) _delay_ms(1);   /* 落ち着くまで */
+}
+
 void hal_gb_power(int on) {
     hal_gb_idle();
     vsel(on);

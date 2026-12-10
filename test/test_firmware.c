@@ -350,10 +350,15 @@ static void t_power(void) {
     CHECK(fk_power_violations == v0, "選ぶ前はカートに触らない");
 
     int ons = fk_power_ons, offs = fk_power_offs;
+    uint32_t r0 = fk.resets;
+    fk.bank1 = 7; fk.ramBank = 3;   /* 挿したときのレジスタがでたらめでも */
     CHECK(mrp1c_select(&C, MRP1_SYS_GB) == 0 && fk_vcc5 == 1 && fk_power_ons == ons + 1, "GB を選ぶと 5 V");
+    CHECK(fk.resets == r0 + 1 && fk_power_violations == v0, "選ぶと 5 V になってから /RES を 1 回入れる");
+    CHECK(fk.bank1 == 1 && fk.ramBank == 0, "/RES でレジスタが電源を入れたときの状態に戻る");
     CHECK(mrp1c_gb_info(&C, &gi) == 0 && mrp1c_read(&C, MRP1_SPACE_ROM, 0, 32768, buf, 0) == 0
           && memcmp(buf, fk.rom, 32768) == 0, "5 V で読める");
     CHECK(mrp1c_select(&C, MRP1_SYS_GB) == 0 && fk_vcc5 == 1 && fk_power_offs == offs, "選び直しても 5 V のまま（切らない）");
+    CHECK(fk.resets == r0 + 2, "選び直しでも /RES を入れる");
 
     CHECK(mrp1c_abort(&C) == 0 && fk_vcc5 == 0 && fk_power_offs == offs + 1, "ABORT（終わり）で 3.3 V");
     CHECK(!fk.ramEn && fk.bank1 == 1, "3.3 V にする前に、カートを安全な状態に戻した");

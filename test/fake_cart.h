@@ -42,6 +42,7 @@ typedef struct FakeCart {
     uint32_t hucRtcSelects;   /* HuC3 の時計を選んだ回数（0 でなければいけない） */
     uint32_t hucRwSelects;    /* HuC3 の RAM 読み書きを選んだ回数（読むだけなら 0） */
     uint32_t hucIgnoredWrites;   /* 書けない状態で A000-BFFF に書いた回数 */
+    uint32_t resets;          /* /RES を入れた回数 */
     int motorOn;              /* MBC5 の振動が動いた回数 */
     int csMisuse;             /* /CS を下げずに A000-BFFF を触った回数 */
 } FakeCart;

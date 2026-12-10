@@ -88,6 +88,14 @@ void hal_gb_idle(void) {
     data_in();
 }
 
+void hal_gb_reset(void) {
+    hal_gb_idle();
+    PORTH &= (uint8_t)~(1 << PIN_RES);
+    for (uint8_t i = 0; i < 20; i++) _delay_ms(1);   /* 20 ms LOW */
+    PORTH |= (1 << PIN_RES);
+    for (uint8_t i = 0; i < 20; i++) _delay_ms(1);   /* 落ち着くまで */
+}
+
 void hal_gb_power(int on) { (void)on; }   /* この基板は 5 V だけ（切り替えられない） */
 
 uint8_t hal_gb_read(uint16_t a) {
