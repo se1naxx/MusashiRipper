@@ -7,7 +7,7 @@
 #define FAKE_CART_H
 #include <stdint.h>
 
-enum { FK_NONE, FK_MBC1, FK_MBC1M, FK_MBC2, FK_MBC3, FK_MBC30, FK_MBC5, FK_MBC7, FK_TAMA5, FK_HUC1, FK_HUC3 };
+enum { FK_NONE, FK_MBC1, FK_MBC1M, FK_MBC2, FK_MBC3, FK_MBC30, FK_MBC5, FK_MBC7, FK_TAMA5, FK_HUC1, FK_HUC3, FK_MMM01 };
 
 typedef struct FakeCart {
     int present;
@@ -42,6 +42,11 @@ typedef struct FakeCart {
     uint32_t hucRtcSelects;   /* HuC3 の時計を選んだ回数（0 でなければいけない） */
     uint32_t hucRwSelects;    /* HuC3 の RAM 読み書きを選んだ回数（読むだけなら 0） */
     uint32_t hucIgnoredWrites;   /* 書けない状態で A000-BFFF に書いた回数 */
+    /* MMM01：Pan Docs のレジスタ。mmMapped = 1 のあいだ、上のほうの線は書けない */
+    int mmMapped, mmMux, mmModeLock;
+    uint8_t mmRomLow, mmRomMid, mmRomHigh, mmRamLow, mmRamHigh, mmMask, mmRamMask;
+    int mmNoMux;              /* 1 なら、マルチプレクスが効かない（思った通りに動かないカート） */
+    uint32_t mmLockedWrites;  /* 切り替えたあとで、書けない線に書こうとした回数 */
     uint32_t resets;          /* /RES を入れた回数 */
     int motorOn;              /* MBC5 の振動が動いた回数 */
     int csMisuse;             /* /CS を下げずに A000-BFFF を触った回数 */
