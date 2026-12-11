@@ -297,6 +297,11 @@ void hal_gb_write_ram(uint16_t a, uint8_t v) {
             uint8_t cmd = (uint8_t)(fk.t5Regs[6] >> 1);
             if (cmd == 0) { fk.t5Ram[addr] = (uint8_t)((fk.t5Regs[5] << 4) | fk.t5Regs[4]); fk.t5RamWrites++; }
             else if (cmd == 1) fk.t5Data = fk.t5Ram[addr];
+            else if (cmd == 4 && (addr & 1) && !(addr & 0x10)) {   /* 時計のページを読む（7 ← 1・3・5・7） */
+                uint8_t r = fk.t5Regs[4] & 0x0F;
+                fk.t5Data = r < 13 ? fk.t5Pages[(addr >> 1) & 3][r] : 0;
+                fk.t5RtcReads++;
+            }
             else fk.t5RtcCmds++;
             fk.t5Busy = 3;                             /* 実物のマイコンのように、少し忙しい */
         }

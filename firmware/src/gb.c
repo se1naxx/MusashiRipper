@@ -111,7 +111,7 @@ uint8_t gb_detect(void) {
     case 0x0F: case 0x10: case 0x11: case 0x12: case 0x13: m = MRP1_GB_MBC3; break;
     case 0x19: case 0x1A: case 0x1B: case 0x1C: case 0x1D: case 0x1E: m = MRP1_GB_MBC5; break;
     case 0x22: m = MRP1_GB_MBC7; gb_cart.saveSize = 256; break;
-    case 0xFD: m = MRP1_GB_TAMA5; gb_cart.saveSize = 32; break;   /* 時計（TC8521）は、まだ読まない */
+    case 0xFD: m = MRP1_GB_TAMA5; gb_cart.saveSize = 32; gb_cart.flags |= MRP1_GBF_RTC; break;   /* 時計は TC8521 */
     case 0xFE: m = MRP1_GB_HUC3; gb_cart.saveSize = save_size_code(ramCode); gb_cart.flags |= MRP1_GBF_RTC; break;
     case 0xFF: m = MRP1_GB_HUC1; gb_cart.saveSize = save_size_code(ramCode); break;
     case 0x0B: case 0x0C: case 0x0D:
@@ -165,14 +165,17 @@ static uint8_t need_cart(void) {
      ROM バンク（$1A8C）：用意 → レジスタ 0 ← 下 4 ビット、レジスタ 1 ← 上 1 ビット
      内部 RAM を読む（$1AEA）：用意 → レジスタ 6 ← (場所の bit4) | 2、レジスタ 7 ← 場所の下 4 ビット
        → 用意 → レジスタ 0x0D を読む（上 4 ビット）、レジスタ 0x0C を読む（下 4 ビット）
-   内部 RAM へ書く命令（レジスタ 6 の bit1 = 0）は使わない。時計（TC8521）も、まだ触らない。 */
+   時計（TC8521）を読む（$1B56＝タイマー、$1BB9＝アラーム、$1C1C＝フリー 0、同じ形でフリー 1）：
+       用意 → レジスタ 4 ← 時計のレジスタ番号、レジスタ 6 ← 8、レジスタ 7 ← 1・3・5・7（ここで命令が動く）
+       → 用意 → レジスタ 0x0C を読む（下 4 ビット）
+   内部 RAM へ書く命令（レジスタ 6 の bit1 = 0）、時計へ書く命令（レジスタ 7 ← 0・2・4・6）、
+   ほかの時計の命令（レジスタ 6 ← 4・5）は使わない。 */
 static void t5_set(uint8_t reg, uint8_t v) { hal_gb_write_ram(0xA001, reg); hal_gb_write_ram(0xA000, v); }
 static uint8_t t5_get(uint8_t reg) { hal_gb_write_ram(0xA001, reg); return (uint8_t)(hal_gb_read_ram(0xA000) & 0x0F); }
-static uint8_t t5_ready(void) {            /* 用意ができたら 1。50 ms か 5000 回見てもだめなら 0（止まらない） */
-    uint32_t t0 = hal_millis();
-    for (uint16_t tries = 0; tries < 5000u; tries++) {
+static uint8_t t5_ready(void) {            /* 用意ができたら 1。300 ms 以上見てもだめなら 0（止まらない） */
+    for (uint16_t tries = 0; tries < 20000u; tries++) {   /* HuC3 と同じく、時間で数えて、待つあいだ CLK を動かす */
         if ((t5_get(0x0A) & 3) == 1) return 1;
-        if (hal_millis() - t0 > 50) return 0;
+        hal_gb_clock(16);
     }
     return 0;
 }
@@ -410,9 +413,31 @@ static uint8_t read_rtc_huc3(uint32_t addr, uint16_t len, uint8_t *out) {
     return ok ? MRP1_OK : MRP1_E_NO_CART;
 }
 
+/* TAMA5 の時計：場所 0〜63 = 4 ページ × 16 レジスタ（0 タイマー、1 アラーム、2 フリー 0、3 フリー 1）。
+   MusashiGB の .sav の後ろの 64 ニブルと同じ並び。レジスタ 13〜15（モード・テスト・リセット）は
+   ゲームも読まないので触らず 0 を返す。 */
+static uint8_t read_rtc_tama5(uint32_t addr, uint16_t len, uint8_t *out) {
+    if (addr > 63 || len > 64 - addr) return MRP1_E_RANGE;
+    uint8_t ok = 1;
+    for (uint16_t i = 0; ok && i < len; i++) {
+        uint8_t page = (uint8_t)((addr + i) >> 4), reg = (uint8_t)((addr + i) & 15);
+        if (reg >= 13) { out[i] = 0; continue; }
+        ok = t5_ready();
+        if (!ok) break;
+        t5_set(0x04, reg);
+        t5_set(0x06, 0x08);                          /* 時計のページ */
+        t5_set(0x07, (uint8_t)(page * 2 + 1));       /* 奇数＝読む。ここで命令が動く */
+        ok = t5_ready();
+        if (ok) out[i] = t5_get(0x0C);
+    }
+    hal_gb_idle();
+    return ok ? MRP1_OK : MRP1_E_NO_CART;
+}
+
 static uint8_t read_rtc(uint32_t addr, uint16_t len, uint8_t *out) {
     if (!(gb_cart.flags & MRP1_GBF_RTC)) return MRP1_E_UNSUPPORTED;
     if (gb_cart.mapper == MRP1_GB_HUC3) return read_rtc_huc3(addr, len, out);
+    if (gb_cart.mapper == MRP1_GB_TAMA5) return read_rtc_tama5(addr, len, out);
     if (addr > 5 || len > 5 - addr) return MRP1_E_RANGE;
     hal_gb_clock(RTC_CLOCKS);           /* 前の読み書き（ヘッダーなど）からもあける */
     rtc_w(0x0000, 0x0A);
