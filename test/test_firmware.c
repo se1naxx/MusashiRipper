@@ -405,6 +405,32 @@ static void t_header_diag(void) {
     CHECK(rc == MRP1_E_NO_CART, "合計だけ合うでたらめなヘッダーは、HuC1 などと見なさない（%d）", rc);
 }
 
+/* GB メモリ（G-MMC1）：メニューのヘッダーで見分け、隠し窓で全部を見せて 1 MB とセーブ 128 KB を読む */
+static void t_gbmem(void) {
+    fk_make_rom(FK_GBMEM, 0x19, 0x05, 0x00, "NP M-MENU  MENU");   /* フラッシュ 1 MB（ヘッダーはメニュー：128 KB） */
+    connect_gb();
+    Mrp1GbInfo gi;
+    CHECK(mrp1c_gb_info(&C, &gi) == 0 && gi.mapper == MRP1_GB_GBMEM, "GB メモリを見分ける（%u）", gi.mapper);
+    CHECK(gi.romSize == 0x100000 && gi.saveSize == 0x20000 && (gi.flags & MRP1_GBF_BATTERY), "1 MB・セーブ 128 KB・電池あり（%u、%u）", gi.romSize, gi.saveSize);
+    CHECK(fk.gbEnters == 0 && fk.busWrites == 0, "見分けるときは何も書かない（%u）", fk.busWrites);
+    int rc = mrp1c_read(&C, MRP1_SPACE_ROM, 0, gi.romSize, buf, 0);
+    { uint32_t k = 0; while (k < 0x100000 && buf[k] == fk.rom[k]) k++;
+      CHECK(rc == 0 && k == 0x100000, "フラッシュ 1 MB を 1 バイトも違わずに読む（%d、最初の違い %X）", rc, k); }
+    rc = mrp1c_read(&C, MRP1_SPACE_SAVE, 0, gi.saveSize, buf, 0);
+    CHECK(rc == 0 && memcmp(buf, fk.ram, 0x20000) == 0, "セーブ 128 KB（16 バンク）を読む（%d）", rc);
+    CHECK(fk.gbBadCmds == 0 && fk.ramWrites == 0, "書く命令・地図を切り替える命令は一度も出さない（%u、%u）", fk.gbBadCmds, fk.ramWrites);
+    CHECK(!fk.gbAll && !fk.gbMmcOn, "終わったらメニューの地図に戻し、隠し窓を閉じる");
+    rc = mrp1c_read(&C, MRP1_SPACE_ROM, 0x4000, 16, buf, 0);
+    CHECK(rc == 0 && memcmp(buf, fk.rom + 0x4000, 16) == 0, "続けて読んでも読める");
+    uint8_t b[6] = { MRP1_SPACE_SAVE, MRP1_MODE_WRITE, 0x00, 0x00, 0x02, 0 };
+    CHECK(mrp1c_call(&C, MRP1_BEGIN, b, 6, 500) == MRP1_E_UNSUPPORTED, "セーブの書き戻しは断る");
+    mrp1c_abort(&C);
+    /* ふつうの MBC5 の 128 KB のゲーム（タイトルが違う）には、隠し窓の命令を送らない */
+    fk_make_rom(FK_MBC5, 0x19, 0x02, 0x00, "SOME GAME");
+    connect_gb();
+    CHECK(mrp1c_gb_info(&C, &gi) == 0 && gi.mapper == MRP1_GB_MBC5 && gi.romSize == 0x20000, "ふつうの MBC5 は MBC5 のまま");
+}
+
 static void t_tama5(void) {
     fk_make_rom(FK_TAMA5, 0xFD, 0x04, 0x00, "GB TAMAGOTCHI 3");   /* 512 KB */
     connect_gb();
@@ -583,6 +609,7 @@ int main(void) {
     t_protocol();
     t_unsupported();
     t_header_diag();
+    t_gbmem();
     t_tama5();
     t_huc();
     t_huc3_rtc();

@@ -134,6 +134,15 @@ uint8_t gb_detect(void) {
     case 0x03: case 0x06: case 0x09: case 0x0D: case 0x0F: case 0x10: case 0x13:
     case 0x1B: case 0x1E: case 0x22: case 0xFD: case 0xFE: case 0xFF: gb_cart.flags |= MRP1_GBF_BATTERY; break;
     }
+    /* GB メモリカートリッジ（G-MMC1）：電源を入れるとメニュー（タイトル「NP M-MENU」、MBC5、128 KB）が見える。
+       ヘッダーのタイトルだけで見分け、カートには何も書かずに決める（ほかのカートに隠し窓の命令を送らないため）。
+       読むときだけ、メニュー自身と同じ手順で全部を見せる（gbm_enter）。 */
+    if (t == 0x19 && romCode == 0x02) {
+        static const char np[] = "NP M-MENU";
+        uint8_t same = 1;
+        for (uint8_t i = 0; np[i]; i++) if (h[0x34 + i] != (uint8_t)np[i]) same = 0;
+        if (same) { m = MRP1_GB_GBMEM; gb_cart.romSize = 0x100000ul; gb_cart.saveSize = 0x20000ul; gb_cart.flags |= MRP1_GBF_BATTERY; }
+    }
     /* MBC30：MBC3 で、セーブ 64 KB か ROM 4 MB */
     if (m == MRP1_GB_MBC3 && (ramCode == 0x05 || romCode >= 0x07)) m = MRP1_GB_MBC30;
     /* MBC1M：1 MB の MBC1 で、バンク 0x10 にもヘッダーがある（上位を 4 ビットずらす配線）。
@@ -222,6 +231,7 @@ static uint16_t rom_map(uint16_t n) {
     case MRP1_GB_MBC30: W(0x2000, (uint8_t)(n & 0xFF)); return 0x4000;
     case MRP1_GB_MBC5:  W(0x2000, (uint8_t)(n & 0xFF)); W(0x3000, (uint8_t)((n >> 8) & 1)); return 0x4000;
     case MRP1_GB_MBC7:  W(0x2000, (uint8_t)(n & 0x7F)); return 0x4000;
+    case MRP1_GB_GBMEM: W(0x2000, (uint8_t)(n & 0x3F)); return 0x4000;   /* 全部を見せたときは MBC5 に似た形、64 バンク */
     case MRP1_GB_HUC1:  W(0x2000, (uint8_t)(n & 0x3F)); return 0x4000;
     case MRP1_GB_HUC3:  W(0x2000, (uint8_t)(n & 0x7F)); return 0x4000;
     default:            return 0x4000;   /* ROM のみ：バンク 1 */
@@ -250,9 +260,35 @@ static uint8_t mm_enter(uint8_t want) {
     return MRP1_OK;
 }
 
+/* ------------------------------------------------------------------ GB メモリ（G-MMC1） */
+/* 手順は、リコが吸い出したメニュー（NP M-MENU）の中のメニュー自身の手順（バンク 0 の $0DDF〜$0E36：
+   各ゲームの場所のヘッダーを読む所）と、公開されている資料から。
+     隠し窓を開ける：0x0120 を 1 回読む、0x0120 ← 0x09、0x0121 ← 0xAA、0x0122 ← 0x55、0x013F ← 0xA5
+     全部を見せる  ：0x0120 ← 0x04、0x013F ← 0xA5（フラッシュ 1 MB とセーブ 128 KB が MBC5 に似た形で見える）
+     窓を閉じる    ：0x0120 ← 0x08、0x013F ← 0xA5（開いているあいだは 0x0120〜0x013F がフラッシュでなく窓に
+                     なるので、読む前に閉じる。全部を見せた地図はそのまま）
+     元に戻す      ：0x2000 ← 0x01、窓を開け直して 0x0120 ← 0x05、0x013F ← 0xA5（メニューの地図に戻る）、窓を閉じる
+   フラッシュに書く命令（0x0A・0x02・0x0F・0x10）と、ゲームに切り替える命令（0x80〜0xFF）は使わない。
+   地図の切り替えには 22 µs ほどかかるので、そのあいだはバスに触らない。 */
+static void gbm_cmd(uint8_t c) { W(0x0120, c); W(0x013F, 0xA5); hal_delay_us(50); }
+static void gbm_open(void) {          /* 隠し窓を開ける（メニューと同じ） */
+    (void)hal_gb_read(0x0120);
+    W(0x0120, 0x09); W(0x0121, 0xAA); W(0x0122, 0x55); W(0x013F, 0xA5);
+    hal_delay_us(50);
+}
+/* 隠し窓が開いているあいだは、0x0120〜0x013F にフラッシュの中身ではなく窓が見える。
+   全部を見せたら窓を閉じて（0x08）から読む。地図はそのまま残る。 */
+static void gbm_enter(void) { gbm_open(); gbm_cmd(0x04); gbm_cmd(0x08); }
+static void gbm_exit(void) {
+    W(0x2000, 0x01);
+    gbm_open(); gbm_cmd(0x05); gbm_cmd(0x08);
+    hal_gb_idle();
+}
+
 static uint8_t read_rom(uint32_t addr, uint16_t len, uint8_t *out) {
     if (gb_cart.romSize == 0 || addr > gb_cart.romSize || len > gb_cart.romSize - addr) return MRP1_E_RANGE;
     if (gb_cart.mapper == MRP1_GB_MMM01) { uint8_t rc = mm_enter(1); if (rc) return rc; }
+    if (gb_cart.mapper == MRP1_GB_GBMEM) gbm_enter();
     while (len) {
         uint16_t bank = (uint16_t)(addr >> 14), off = (uint16_t)(addr & 0x3FFF);
         uint16_t n = (uint16_t)(0x4000 - off); if (n > len) n = len;
@@ -265,6 +301,7 @@ static uint8_t read_rom(uint32_t addr, uint16_t len, uint8_t *out) {
         addr += n; len = (uint16_t)(len - n);
     }
     if (gb_cart.mapper == MRP1_GB_MBC1 || gb_cart.mapper == MRP1_GB_MBC1M || gb_cart.mapper == MRP1_GB_MMM01) { W(0x6000, 0x00); W(0x4000, 0x00); }
+    if (gb_cart.mapper == MRP1_GB_GBMEM) gbm_exit();
     hal_gb_idle();
     return MRP1_OK;
 }
@@ -286,7 +323,7 @@ static void sram_close(void) {
     W(0x0000, 0x00);
     if (m == MRP1_GB_MBC1 || m == MRP1_GB_MBC1M) { W(0x6000, 0x00); W(0x4000, 0x00); }
     else if (m == MRP1_GB_MBC3 || m == MRP1_GB_MBC30 || m == MRP1_GB_MBC5 || m == MRP1_GB_MBC7
-             || m == MRP1_GB_HUC1 || m == MRP1_GB_HUC3 || m == MRP1_GB_MMM01) W(0x4000, 0x00);
+             || m == MRP1_GB_HUC1 || m == MRP1_GB_HUC3 || m == MRP1_GB_MMM01 || m == MRP1_GB_GBMEM) W(0x4000, 0x00);
     hal_gb_idle();
 }
 static void sram_bank(uint8_t b) {
@@ -294,6 +331,7 @@ static void sram_bank(uint8_t b) {
     case MRP1_GB_MBC1: case MRP1_GB_MBC1M: W(0x6000, 0x01); W(0x4000, (uint8_t)(b & 3)); break;
     case MRP1_GB_MBC3: case MRP1_GB_HUC1: case MRP1_GB_HUC3: case MRP1_GB_MMM01: W(0x4000, (uint8_t)(b & 3)); break;
     case MRP1_GB_MBC30: W(0x4000, (uint8_t)(b & 7)); break;
+    case MRP1_GB_GBMEM: W(0x4000, (uint8_t)(b & 0x0F)); break;   /* 全部を見せたとき：8 KB × 16 */
     case MRP1_GB_MBC5:  W(0x4000, (uint8_t)(b & ((gb_cart.flags & MRP1_GBF_RUMBLE) ? 0x07 : 0x0F))); break;
     default: break;
     }
@@ -476,10 +514,12 @@ uint8_t gb_read(uint8_t space, uint32_t addr, uint16_t len, uint8_t *out) {
         return MRP1_OK;
     }
     if (gb_cart.mapper == MRP1_GB_MMM01) { uint8_t rc = mm_enter(2); if (rc) return rc; }
+    if (gb_cart.mapper == MRP1_GB_GBMEM) gbm_enter();
     sram_open();
     if (gb_cart.mapper == MRP1_GB_MBC7) ee_read_bytes(addr, len, out);
     else { int cur = -1; for (uint16_t i = 0; i < len; i++) out[i] = sram_get(addr + i, &cur); }
     sram_close();
+    if (gb_cart.mapper == MRP1_GB_GBMEM) gbm_exit();
     return MRP1_OK;
 }
 
@@ -490,8 +530,8 @@ uint8_t gb_begin(uint8_t space, uint8_t mode, uint32_t total) {
     if (space != MRP1_SPACE_SAVE) return MRP1_E_UNSUPPORTED;   /* ROM と時計は書かない（時計は第 3 段） */
     if (gb_cart.saveSize == 0) return MRP1_E_UNSUPPORTED;
     if (gb_cart.mapper == MRP1_GB_TAMA5 || gb_cart.mapper == MRP1_GB_HUC1 || gb_cart.mapper == MRP1_GB_HUC3
-        || gb_cart.mapper == MRP1_GB_MMM01)
-        return MRP1_E_UNSUPPORTED;   /* たまごっち・HuC1・HuC3・MMM01 のセーブは、まだ書かない */
+        || gb_cart.mapper == MRP1_GB_MMM01 || gb_cart.mapper == MRP1_GB_GBMEM)
+        return MRP1_E_UNSUPPORTED;   /* たまごっち・HuC1・HuC3・MMM01・GB メモリのセーブは、まだ書かない */
     if (total != gb_cart.saveSize) return MRP1_E_RANGE;
     ws.active = 1; ws.next = 0; ws.total = total; ws.mism = 0;
 #ifndef MR_CHIBI
