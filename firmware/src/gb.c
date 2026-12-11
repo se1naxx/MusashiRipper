@@ -112,7 +112,7 @@ uint8_t gb_detect(void) {
     case 0x19: case 0x1A: case 0x1B: case 0x1C: case 0x1D: case 0x1E: m = MRP1_GB_MBC5; break;
     case 0x22: m = MRP1_GB_MBC7; gb_cart.saveSize = 256; break;
     case 0xFD: m = MRP1_GB_TAMA5; gb_cart.saveSize = 32; break;   /* 時計（TC8521）は、まだ読まない */
-    case 0xFE: m = MRP1_GB_HUC3; gb_cart.saveSize = save_size_code(ramCode); break;   /* 時計は、まだ読まない */
+    case 0xFE: m = MRP1_GB_HUC3; gb_cart.saveSize = save_size_code(ramCode); gb_cart.flags |= MRP1_GBF_RTC; break;
     case 0xFF: m = MRP1_GB_HUC1; gb_cart.saveSize = save_size_code(ramCode); break;
     case 0x0B: case 0x0C: case 0x0D:
         m = MRP1_GB_MMM01;
@@ -268,7 +268,7 @@ static uint8_t read_rom(uint32_t addr, uint16_t len, uint8_t *out) {
      HuC1：0x0E = 赤外線、それ以外 = RAM。RAM は閉じられない。0x0A（ゲーム自身も $0787 で使う）で RAM。
      HuC3：0x0 = RAM 読むだけ、0xA = RAM 読み書き、0xB・0xC・0xD = 時計、0xE = 赤外線。
            読むときは 0x0（ゲーム自身も $03D5 で使う）。書き換えられないので、間違って書いても安全。
-   どちらも 0x0E（赤外線）と、HuC3 の 0xB-0xD（時計）は決して書かない。 */
+   どちらも 0x0E（赤外線）は決して書かない。HuC3 の 0xB-0xD（時計）は、時計を読むとき（read_rtc_huc3）だけ。 */
 static void sram_open(void) {
     if (gb_cart.mapper == MRP1_GB_HUC3) { W(0x0000, 0x00); return; }
     W(0x0000, 0x0A);
@@ -360,8 +360,54 @@ static void ee_read_bytes(uint32_t addr, uint16_t len, uint8_t *out) {
 #define RTC_CLOCKS 64u
 static void rtc_w(uint16_t a, uint8_t v) { W(a, v); hal_gb_clock(RTC_CLOCKS); }
 
+/* ------------------------------------------------------------------ HuC3 の時計 */
+/* Pan Docs「HuC-3」と、リコが吸い出したロボポンの ROM の中のゲーム自身の手順
+   （バンク 1F の $61C3 = 命令を送る、$61EB = 答えを読む、$628D〜$62B9 = 時刻を読む）から。
+     0x0000 ← 0x0D（合図）：A000 の bit0 が 1 になるまで待つ（用意ができた）
+     0x0000 ← 0x0B（命令）：A000 ← 命令（上 4 ビット＝種類、下 4 ビット＝引数）
+     0x0000 ← 0x0D：A000 ← 0xFE（bit0 を 0 にすると命令が動く）、0x0000 ← 0x00
+     答え：もう一度用意を待って 0x0000 ← 0x0C、A000 の下 4 ビット
+   命令 0x60：今の時刻を、時計のメモリ $00〜$05 に写す（分 12 ビット・日 12 ビット）。ゲームも読むたびにする
+   命令 0x5n・0x4n：時計のメモリの場所（上・下 4 ビット）、命令 0x10：その場所を読んで、場所を 1 進める
+   時刻を変える命令（0x3n＝書く、0x61＝$00〜$05 を時刻にする）と、音（0x6E）、赤外線（0x0E）は使わない。
+   MusashiGB の .sav は、時計のメモリ 256 ニブルをそのまま持つので、場所 0〜255 をそのまま返す。 */
+static uint8_t h3_ready(void) {
+    W(0x0000, 0x0D);
+    uint32_t t0 = hal_millis();
+    for (uint16_t tries = 0; tries < 5000u; tries++) {
+        if (hal_gb_read_ram(0xA000) & 1) return 1;
+        if (hal_millis() - t0 > 50) break;
+    }
+    W(0x0000, 0x00);
+    return 0;
+}
+static uint8_t h3_cmd(uint8_t c) {
+    if (!h3_ready()) return 0;
+    hal_delay_us(12);                    /* ゲームも少し待ってから送る */
+    W(0x0000, 0x0B); hal_gb_write_ram(0xA000, c);
+    W(0x0000, 0x0D); hal_gb_write_ram(0xA000, 0xFE);
+    W(0x0000, 0x00);
+    return 1;
+}
+static uint8_t h3_answer(uint8_t *v) {
+    if (!h3_ready()) return 0;
+    W(0x0000, 0x0C); *v = (uint8_t)(hal_gb_read_ram(0xA000) & 0x0F);
+    W(0x0000, 0x00);
+    return 1;
+}
+static uint8_t read_rtc_huc3(uint32_t addr, uint16_t len, uint8_t *out) {
+    if (addr > 255 || len > 256 - addr) return MRP1_E_RANGE;
+    uint8_t ok = h3_cmd(0x60)                                   /* 今の時刻を $00〜$05 に */
+              && h3_cmd((uint8_t)(0x50 | (addr >> 4))) && h3_cmd((uint8_t)(0x40 | (addr & 0x0F)));
+    for (uint16_t i = 0; ok && i < len; i++) ok = h3_cmd(0x10) && h3_answer(&out[i]);
+    W(0x0000, 0x00);                                            /* A000-BFFF は「RAM を読むだけ」に戻す */
+    hal_gb_idle();
+    return ok ? MRP1_OK : MRP1_E_NO_CART;
+}
+
 static uint8_t read_rtc(uint32_t addr, uint16_t len, uint8_t *out) {
     if (!(gb_cart.flags & MRP1_GBF_RTC)) return MRP1_E_UNSUPPORTED;
+    if (gb_cart.mapper == MRP1_GB_HUC3) return read_rtc_huc3(addr, len, out);
     if (addr > 5 || len > 5 - addr) return MRP1_E_RANGE;
     hal_gb_clock(RTC_CLOCKS);           /* 前の読み書き（ヘッダーなど）からもあける */
     rtc_w(0x0000, 0x0A);
