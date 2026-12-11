@@ -85,6 +85,13 @@ static uint32_t rom_bank_lo(void) {   /* 0000-3FFF のバンク */
 
 void hal_gb_idle(void) {}
 
+void hal_gb_reset(void) {   /* MBC のレジスタを電源を入れたときの状態に。RAM・時計・EEPROM は残る */
+    if (!fk_vcc5) fk_power_violations++;
+    fk.resets++;
+    fk.ramEn = 0; fk.ram2 = 0; fk.mode = 0;
+    fk.bank1 = 1; fk.bank2 = 0; fk.romHi = 0; fk.ramBank = 0;
+}
+
 void hal_gb_power(int on) {
     if (on && !fk_vcc5) fk_power_ons++;
     if (!on && fk_vcc5) fk_power_offs++;

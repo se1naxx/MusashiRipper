@@ -16,6 +16,9 @@
    通信層は、PC から GB を選ばれたときだけ 1 にして、終わったら 0 に戻す。
    電圧を切り替えられない基板（CheapDumperJP は 5 V だけ）は、何もしない。 */
 void    hal_gb_power(int on);
+/* カートの /RES を少しのあいだ LOW にして戻す。本物のゲームボーイが電源を入れるたびにすることと同じ。
+   MBC のレジスタが、電源を入れたときの状態に戻る（セーブは消えない）。 */
+void    hal_gb_reset(void);
 void    hal_gb_idle(void);                       /* /RD・/WR・/CS を HIGH、データ線を入力に */
 uint8_t hal_gb_read(uint16_t addr);              /* /CS HIGH のまま /RD を下げて読む（0000-7FFF） */
 void    hal_gb_write(uint16_t addr, uint8_t v);  /* /CS HIGH のまま /WR を下げて書く（MBC のレジスタ） */

@@ -350,10 +350,12 @@ static void t_power(void) {
     CHECK(fk_power_violations == v0, "選ぶ前はカートに触らない");
 
     int ons = fk_power_ons, offs = fk_power_offs;
+    uint32_t r0 = fk.resets;
     CHECK(mrp1c_select(&C, MRP1_SYS_GB) == 0 && fk_vcc5 == 1 && fk_power_ons == ons + 1, "GB を選ぶと 5 V");
     CHECK(mrp1c_gb_info(&C, &gi) == 0 && mrp1c_read(&C, MRP1_SPACE_ROM, 0, 32768, buf, 0) == 0
           && memcmp(buf, fk.rom, 32768) == 0, "5 V で読める");
     CHECK(mrp1c_select(&C, MRP1_SYS_GB) == 0 && fk_vcc5 == 1 && fk_power_offs == offs, "選び直しても 5 V のまま（切らない）");
+    CHECK(fk.resets == r0, "MBC5 のカートには /RES を入れない（%u）", fk.resets - r0);
 
     CHECK(mrp1c_abort(&C) == 0 && fk_vcc5 == 0 && fk_power_offs == offs + 1, "ABORT（終わり）で 3.3 V");
     CHECK(!fk.ramEn && fk.bank1 == 1, "3.3 V にする前に、カートを安全な状態に戻した");
@@ -411,6 +413,21 @@ static void t_tama5(void) {
     CHECK(mrp1c_read(&C, MRP1_SPACE_ROM, 0x4000, 16, buf, 0) == MRP1_E_NO_CART, "答えないときは ROM のバンク切り替えも失敗で返る");
 }
 
+/* /RES は、MBC1 に見えるカートとヘッダーが読めないときだけ。時計つきのカートには入れない */
+static void t_reset(void) {
+    Mrp1GbInfo gi;
+    fk_make_rom(FK_MBC3, 0x10, 0x06, 0x03, "CLOCK");
+    connect_gb();
+    CHECK(mrp1c_gb_info(&C, &gi) == 0 && mrp1c_read(&C, MRP1_SPACE_RTC, 0, 5, buf, 0) == 0, "時計つきのカートを読む");
+    mrp1c_read(&C, MRP1_SPACE_SAVE, 0, 32768, buf, 0);
+    CHECK(fk.resets == 0, "時計つきのカートには /RES を入れない（%u）", fk.resets);
+    fk_make_rom(FK_MBC1, 0x03, 0x04, 0x03, "MBC1");
+    fk.mode = 1; fk.bank2 = 1;        /* 挿したときのレジスタがでたらめ */
+    connect_gb();
+    CHECK(mrp1c_gb_info(&C, &gi) == 0 && fk.resets == 1 && fk_power_violations == 0, "MBC1 に見えるカートには 5 V で /RES を 1 回入れる");
+    CHECK(memcmp(gi.header, fk.rom + 0x100, 80) == 0, "/RES のあと、本当のヘッダーを読む");
+}
+
 int main(void) {
     printf("MusashiRipper ファームウェアのテスト\n");
     t_hello();
@@ -424,6 +441,7 @@ int main(void) {
     t_unsupported();
     t_tama5();
     t_power();
+    t_reset();
     CHECK(fk_power_violations == 0, "全部のテストで、5 V でないのにカートに触ったことはない（%d 回）", fk_power_violations);
     printf("%d 項目 OK、%d 項目 NG\n", npass, nfail);
     return nfail ? 1 : 0;
