@@ -88,6 +88,15 @@ void hal_gb_idle(void) {
     data_in();
 }
 
+void hal_gb_clock(uint16_t n) {   /* 16 MHz：HIGH 8 クロック・LOW 8 クロック = 約 1 MHz */
+    while (n--) {
+        PORTH |= (1 << PIN_CLK);
+        __builtin_avr_delay_cycles(6);
+        PORTH &= (uint8_t)~(1 << PIN_CLK);
+        __builtin_avr_delay_cycles(4);
+    }
+}
+
 void hal_gb_power(int on) { (void)on; }   /* この基板は 5 V だけ（切り替えられない） */
 
 uint8_t hal_gb_read(uint16_t a) {

@@ -16,6 +16,9 @@
    通信層は、PC から GB を選ばれたときだけ 1 にして、終わったら 0 に戻す。
    電圧を切り替えられない基板（CheapDumperJP は 5 V だけ）は、何もしない。 */
 void    hal_gb_power(int on);
+/* カートの CLK（ゲームボーイの PHI、約 1 MHz）を n 回動かす。終わったら LOW に戻す。
+   CLK のつながっていない基板は、同じくらいの時間だけ待つ。 */
+void    hal_gb_clock(uint16_t n);
 void    hal_gb_idle(void);                       /* /RD・/WR・/CS を HIGH、データ線を入力に */
 uint8_t hal_gb_read(uint16_t addr);              /* /CS HIGH のまま /RD を下げて読む（0000-7FFF） */
 void    hal_gb_write(uint16_t addr, uint8_t v);  /* /CS HIGH のまま /WR を下げて書く（MBC のレジスタ） */

@@ -86,6 +86,13 @@ static uint32_t rom_bank_lo(void) {   /* 0000-3FFF のバンク */
 
 void hal_gb_idle(void) {}
 
+void hal_gb_clock(uint16_t n) {
+    if (!fk_vcc5) fk_power_violations++;
+    fk.clkPulses += n;
+    fk_us += n;                               /* 約 1 MHz */
+    if (fk.latchPending && n >= 4) { memcpy(fk.rtcLatched, fk.rtcLive, 5); fk.latches++; fk.latchPending = 0; }
+}
+
 void hal_gb_power(int on) {
     if (on && !fk_vcc5) fk_power_ons++;
     if (!on && fk_vcc5) fk_power_offs++;
@@ -134,7 +141,7 @@ void hal_gb_write(uint16_t a, uint8_t v) {
         else {
             if (fk_us - fk.rtcLastUs < 4) { fk.rtcMissed++; fk.rtcLastUs = fk_us; return; }   /* 速すぎて届かない */
             fk.rtcLastUs = fk_us;
-            if (fk.latchPrev == 0 && v == 1) { memcpy(fk.rtcLatched, fk.rtcLive, 5); fk.latches++; }
+            if (fk.latchPrev == 0 && v == 1) fk.latchPending = 1;   /* CLK が来るまで写し取らない */
             fk.latchPrev = v;
         }
         return;

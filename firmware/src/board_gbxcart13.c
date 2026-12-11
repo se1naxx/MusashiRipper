@@ -118,6 +118,8 @@ static void vsel(int five) {
     else PORTD &= (uint8_t)~(1 << PIN_VSEL);
 }
 
+void hal_gb_clock(uint16_t n) { hal_delay_us(n); }   /* CLK はつながっていない：時間だけ待つ */
+
 void hal_gb_power(int on) {
     hal_gb_idle();
     vsel(on);
