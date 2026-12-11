@@ -39,7 +39,9 @@ typedef struct FakeCart {
     uint8_t t5Reg, t5Regs[16], t5Ram[32], t5Data, t5Busy;
     int t5Dead;               /* 1 なら、いつまでも用意ができない（壊れたカート） */
     uint32_t t5RamWrites;     /* 内部 RAM に書く命令が動いた回数（0 でなければいけない） */
-    uint32_t t5RtcCmds;       /* 時計の命令が動いた回数（0 でなければいけない） */
+    uint32_t t5RtcCmds;       /* 時計を読む命令以外の時計の命令が動いた回数（0 でなければいけない） */
+    uint8_t t5Pages[4][16];   /* TC8521：タイマー・アラーム・フリー 0・フリー 1 */
+    uint32_t t5RtcReads;      /* 時計を読んだ回数 */
     /* HuC1・HuC3：0x0000 に書いた値で、A000-BFFF に何がつながるかが決まる */
     uint8_t hucMode;          /* 最後に 0x0000 に書いた値（下 4 ビット） */
     uint32_t irSelects;       /* 赤外線を選んだ回数（0 でなければいけない） */

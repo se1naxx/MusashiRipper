@@ -396,15 +396,25 @@ static void t_tama5(void) {
     connect_gb();
     Mrp1GbInfo gi;
     CHECK(mrp1c_gb_info(&C, &gi) == 0 && gi.mapper == MRP1_GB_TAMA5, "TAMA5 を見分ける（%u）", gi.mapper);
-    CHECK(gi.romSize == 524288 && gi.saveSize == 32 && (gi.flags & MRP1_GBF_BATTERY) && !(gi.flags & MRP1_GBF_RTC),
-          "512 KB、セーブ 32 バイト、電池あり、時計はまだ出さない");
+    CHECK(gi.romSize == 524288 && gi.saveSize == 32 && (gi.flags & MRP1_GBF_BATTERY) && (gi.flags & MRP1_GBF_RTC),
+          "512 KB、セーブ 32 バイト、電池あり、時計あり");
     CHECK(mrp1c_read(&C, MRP1_SPACE_ROM, 0, gi.romSize, buf, 0) == 0 && memcmp(buf, fk.rom, gi.romSize) == 0,
           "ROM 512 KB をバンク 0〜31 まで正しく読む");
     CHECK(mrp1c_read(&C, MRP1_SPACE_SAVE, 0, 32, buf, 0) == 0 && memcmp(buf, fk.t5Ram, 32) == 0,
           "内部 RAM 32 バイトを読む（忙しいあいだは待つ）");
     CHECK(fk.t5RamWrites == 0 && fk.t5RtcCmds == 0, "書く命令も時計の命令も出していない（%u、%u）", fk.t5RamWrites, fk.t5RtcCmds);
     CHECK(fk.romAreaWrites == 0, "0000-7FFF には一度も書かない（%u）", fk.romAreaWrites);
-    CHECK(mrp1c_read(&C, MRP1_SPACE_RTC, 0, 5, buf, 0) == MRP1_E_UNSUPPORTED, "時計はまだ読まない");
+    /* 時計（TC8521）：4 ページ × 16 レジスタ。13〜15 は触らず 0 */
+    for (int pg = 0; pg < 4; pg++) for (int r = 0; r < 16; r++) fk.t5Pages[pg][r] = (uint8_t)((pg * 5 + r * 3 + 1) & 0x0F);
+    CHECK(mrp1c_read(&C, MRP1_SPACE_RTC, 0, 64, buf, 0) == 0, "時計 64 ニブルを読む");
+    int same = 1;
+    for (int pg = 0; pg < 4; pg++) for (int r = 0; r < 16; r++) if (buf[pg * 16 + r] != (r < 13 ? fk.t5Pages[pg][r] : 0)) same = 0;
+    CHECK(same, "時計：4 ページとも正しい並び（13〜15 は 0）");
+    CHECK(fk.t5RtcReads == 52, "時計を読む命令は 4 × 13 回だけ（%u）", fk.t5RtcReads);
+    CHECK(mrp1c_read(&C, MRP1_SPACE_RTC, 16, 8, buf, 0) == 0 && buf[0] == fk.t5Pages[1][0] && buf[7] == fk.t5Pages[1][7], "時計：途中から読む");
+    CHECK(mrp1c_read(&C, MRP1_SPACE_RTC, 60, 5, buf, 0) == MRP1_E_RANGE, "時計：64 を超えると範囲外");
+    CHECK(fk.t5RamWrites == 0 && fk.t5RtcCmds == 0, "時計を読んでも、書く命令もほかの時計の命令も出さない（%u、%u）", fk.t5RamWrites, fk.t5RtcCmds);
+    CHECK(mrp1c_read(&C, MRP1_SPACE_SAVE, 0, 32, buf, 0) == 0 && memcmp(buf, fk.t5Ram, 32) == 0, "そのあと内部 RAM も正しく読める");
     uint8_t b[6] = { MRP1_SPACE_SAVE, MRP1_MODE_WRITE, 32, 0, 0, 0 };
     CHECK(mrp1c_call(&C, MRP1_BEGIN, b, 6, 500) == MRP1_E_UNSUPPORTED, "セーブの書き戻しは断る");
     uint32_t w = fk.busWrites;
@@ -420,6 +430,7 @@ static void t_tama5(void) {
     mrp1c_gb_info(&C, &gi);
     CHECK(mrp1c_read(&C, MRP1_SPACE_SAVE, 0, 1, buf, 0) == MRP1_E_NO_CART, "答えないときはセーブ読みが失敗で返る");
     CHECK(mrp1c_read(&C, MRP1_SPACE_ROM, 0x4000, 16, buf, 0) == MRP1_E_NO_CART, "答えないときは ROM のバンク切り替えも失敗で返る");
+    CHECK(mrp1c_read(&C, MRP1_SPACE_RTC, 0, 8, buf, 0) == MRP1_E_NO_CART, "答えないときは時計も失敗で返る");
 }
 
 /* HuC1（ポケモンカードGB）・HuC3（ロボットポンコッツ）：ROM とセーブを読む。
