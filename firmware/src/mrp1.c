@@ -89,7 +89,7 @@ static void handle(uint8_t seq, uint8_t cmd, const uint8_t *p, uint16_t n) {
         if (selected == MRP1_SYS_GB) gb_abort();
         else { if (selected) power_off(); hal_gb_power(1); }
         selected = MRP1_SYS_GB;
-        gb_cart.valid = 0;
+        gb_forget();
         break;
     case MRP1_CART_INFO:
         if (n != 0) { st = MRP1_E_FORMAT; break; }
