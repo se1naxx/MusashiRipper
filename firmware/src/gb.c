@@ -285,6 +285,36 @@ static void gbm_exit(void) {
     hal_gb_idle();
 }
 
+/* 隠れた地図（256 バイト）を読む。メニューは地図を読まないので、手順は公開資料から。
+   フラッシュの命令を送るので、次の守りをつける：
+   - 窓で全部を見せて（04）、MBC のレジスタを切る（10）。このあいだは 0000〜7FFF への書き込みが
+     フラッシュの命令になる。命令の途中には、ほかの書き込みを一切はさまない
+   - まず標準の「ID を読む」（AA・55・90）で、メーカーが Macronix（0xC2）か確かめる。違えば地図の命令は送らない
+   - 地図の命令は AA・55・77 を 2 回。書く（AA・55・A0）・消す（AA・55・80…）とは 3 つ目が違うので、
+     書き換えにはならない。終わったら F0（読む状態に戻す）
+   - 書き込み保護（窓の 0A・02）は解かない。地図とメニューの場所は、チップの保護も効いたまま
+   - 最後に、MBC を戻し（11）、メニューの地図に戻し（05）、窓を閉じる（08） */
+static void fw(uint16_t a, uint8_t v) { W(a, v); }
+static uint8_t read_map(uint32_t addr, uint16_t len, uint8_t *out) {
+    if (gb_cart.mapper != MRP1_GB_GBMEM) return MRP1_E_UNSUPPORTED;
+    if (addr > 255 || len > 256 - addr) return MRP1_E_RANGE;
+    gbm_open(); gbm_cmd(0x04); gbm_cmd(0x10);
+    fw(0x5555, 0xAA); fw(0x2AAA, 0x55); fw(0x5555, 0x90);
+    uint8_t maker = hal_gb_read(0x0000);
+    fw(0x0000, 0xF0);
+    uint8_t rc = MRP1_OK;
+    if (maker != 0xC2) rc = MRP1_E_VERIFY;        /* 思ったフラッシュではない：地図の命令は送らない */
+    else {
+        fw(0x5555, 0xAA); fw(0x2AAA, 0x55); fw(0x5555, 0x77);
+        fw(0x5555, 0xAA); fw(0x2AAA, 0x55); fw(0x5555, 0x77);
+        for (uint16_t i = 0; i < len; i++) out[i] = hal_gb_read((uint16_t)(addr + i));
+        fw(0x0000, 0xF0);
+    }
+    gbm_cmd(0x11);
+    gbm_exit();
+    return rc;
+}
+
 static uint8_t read_rom(uint32_t addr, uint16_t len, uint8_t *out) {
     if (gb_cart.romSize == 0 || addr > gb_cart.romSize || len > gb_cart.romSize - addr) return MRP1_E_RANGE;
     if (gb_cart.mapper == MRP1_GB_MMM01) { uint8_t rc = mm_enter(1); if (rc) return rc; }
@@ -503,6 +533,7 @@ uint8_t gb_read(uint8_t space, uint32_t addr, uint16_t len, uint8_t *out) {
     uint8_t rc = need_cart(); if (rc) return rc;
     if (space == MRP1_SPACE_ROM) { if (ws.active) return MRP1_E_ORDER; return read_rom(addr, len, out); }
     if (space == MRP1_SPACE_RTC) { if (ws.active) return MRP1_E_ORDER; return read_rtc(addr, len, out); }
+    if (space == MRP1_SPACE_MAP) { if (ws.active) return MRP1_E_ORDER; return read_map(addr, len, out); }
     if (space != MRP1_SPACE_SAVE) return MRP1_E_UNSUPPORTED;
     if (ws.active) return MRP1_E_ORDER;
     if (gb_cart.saveSize == 0) return MRP1_E_UNSUPPORTED;

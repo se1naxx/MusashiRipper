@@ -425,10 +425,23 @@ static void t_gbmem(void) {
     uint8_t b[6] = { MRP1_SPACE_SAVE, MRP1_MODE_WRITE, 0x00, 0x00, 0x02, 0 };
     CHECK(mrp1c_call(&C, MRP1_BEGIN, b, 6, 500) == MRP1_E_UNSUPPORTED, "セーブの書き戻しは断る");
     mrp1c_abort(&C);
+    connect_gb(); mrp1c_gb_info(&C, &gi);
+    /* 隠れた地図：ID が Macronix なら AA 55 77 を 2 回で読む。書く・消す命令は出さない */
+    rc = mrp1c_read(&C, MRP1_SPACE_MAP, 0, 256, buf, 0);
+    CHECK(rc == 0 && memcmp(buf, fk.gbMap, 256) == 0, "隠れた地図 256 バイトを読む（%d）", rc);
+    CHECK(fk.gb77 >= 2 && fk.gb77 % 2 == 0 && fk.gbFlashBad == 0 && fk.gbBadCmds == 0, "地図の命令は 2 回ずつ（チビは 64 バイトずつ読むので 8 回）、書く・消す命令は 0（%u、%u）", fk.gb77, fk.gbFlashBad);
+    CHECK(fk.gbFlashMode == 0 && !fk.gbMbcOff && !fk.gbAll && !fk.gbMmcOn, "終わったら読む状態・MBC あり・メニューの地図・窓を閉じる");
+    rc = mrp1c_read(&C, MRP1_SPACE_ROM, 0, 0x8000, buf, 0);
+    CHECK(rc == 0 && memcmp(buf, fk.rom, 0x8000) == 0, "地図のあとも ROM がふつうに読める");
+    fk.gbMaker = 0x01; fk.gb77 = 0;
+    CHECK(mrp1c_read(&C, MRP1_SPACE_MAP, 0, 256, buf, 0) == MRP1_E_VERIFY && fk.gb77 == 0, "ID が Macronix でなければ、地図の命令は送らない");
+    fk.gbMaker = 0xC2;
+    CHECK(mrp1c_read(&C, MRP1_SPACE_MAP, 0x80, 0x81, buf, 0) == MRP1_E_RANGE, "地図は 256 バイトまで");
     /* ふつうの MBC5 の 128 KB のゲーム（タイトルが違う）には、隠し窓の命令を送らない */
     fk_make_rom(FK_MBC5, 0x19, 0x02, 0x00, "SOME GAME");
     connect_gb();
     CHECK(mrp1c_gb_info(&C, &gi) == 0 && gi.mapper == MRP1_GB_MBC5 && gi.romSize == 0x20000, "ふつうの MBC5 は MBC5 のまま");
+    CHECK(mrp1c_read(&C, MRP1_SPACE_MAP, 0, 16, buf, 0) == MRP1_E_UNSUPPORTED, "GB メモリ以外では地図は読まない");
 }
 
 static void t_tama5(void) {

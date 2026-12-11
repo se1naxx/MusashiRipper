@@ -63,6 +63,7 @@
 #define MRP1_SPACE_ROM  0
 #define MRP1_SPACE_SAVE 1
 #define MRP1_SPACE_RTC  2
+#define MRP1_SPACE_MAP  3   /* GB メモリ（G-MMC1）の隠れた地図 256 バイト（読むだけ） */
 
 /* BEGIN のモード */
 #define MRP1_MODE_READ  0

@@ -63,6 +63,12 @@ typedef struct FakeCart {
     uint8_t gbRegs[32]; int gbMmcOn, gbAll;   /* 隠し窓が開いている・全部を見せている */
     uint32_t gbBadCmds;       /* 読むため以外の命令（書く・地図の切り替え）が動いた回数（0 でなければいけない） */
     uint32_t gbEnters;        /* 全部を見せた回数 */
+    int gbMbcOff;             /* 10：MBC のレジスタを切った（書き込みがフラッシュの命令になる） */
+    int gbFlashStep, gbFlashMode, gbHidden77;   /* フラッシュの命令の途中・0 読む 1 ID 2 隠れた地図 */
+    uint8_t gbMap[256];       /* 隠れた地図 */
+    uint8_t gbMaker;          /* ID のメーカー（Macronix = 0xC2） */
+    uint32_t gbFlashBad;      /* 書く・消す命令（AA 55 A0 / 80）が来た回数（0 でなければいけない） */
+    uint32_t gb77;            /* 地図の命令が来た回数 */
     uint32_t resets;          /* /RES を入れた回数 */
     int motorOn;              /* MBC5 の振動が動いた回数 */
     int csMisuse;             /* /CS を下げずに A000-BFFF を触った回数 */
