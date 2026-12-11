@@ -46,6 +46,15 @@ void fk_make_rom(int kind, uint8_t type, uint8_t romCode, uint8_t ramCode, const
     for (int i = 0; title[i] && i < 15; i++) h[0x34 + i] = (uint8_t)title[i];
     h[0x47] = type; h[0x48] = romCode; h[0x49] = ramCode;
     fk_fix_header(h);
+    if (kind == FK_MMM01) {            /* 本当のヘッダーは最後の 32 KB（メニュー）に。先頭は 1 本目のゲーム（MBC1） */
+        uint8_t *hm = fk.rom + size - 0x8000 + 0x100;
+        memcpy(hm, h, 0x50);
+        memset(h + 0x34, 0, 16); memcpy(h + 0x34, "FIRSTGAME", 9);
+        h[0x47] = 0x01; h[0x48] = 0x04; h[0x49] = 0;
+        fk_fix_header(h);
+        /* 挿したばかりで /RES が入っていない：1 本目のゲームに切り替わったままのことがある（2026-12-11 の実機） */
+        fk.mmMapped = 1; fk.mmMask = 0x10;
+    }
     if (kind == FK_MBC1M) {            /* 2 本目のゲームの頭（バンク 0x10）にもヘッダー */
         uint8_t *h2 = fk.rom + 0x10 * 0x4000 + 0x100;
         memcpy(h2 + 4, h + 4, 0x30);
@@ -92,6 +101,21 @@ void hal_gb_reset(void) {   /* MBC のレジスタを電源を入れたときの
     fk.resets++;
     fk.ramEn = 0; fk.ram2 = 0; fk.mode = 0;
     fk.bank1 = 1; fk.bank2 = 0; fk.romHi = 0; fk.ramBank = 0;
+    fk.mmMapped = fk.mmMux = fk.mmModeLock = 0;
+    fk.mmRomLow = fk.mmRomMid = fk.mmRomHigh = fk.mmRamLow = fk.mmRamHigh = fk.mmMask = fk.mmRamMask = 0;
+}
+
+/* MMM01 のバンク（Pan Docs の図のとおり） */
+static uint32_t mm_lock(void) { return (uint32_t)(fk.mmMask & 0x1E); }   /* bit0 はいつも書ける */
+static uint32_t mm_rom_bank(int hiHalf) {
+    uint32_t nb = banks();
+    if (!fk.mmMapped) return nb - 2 + (hiHalf ? 1u : 0u);   /* 上の線は全部 1：最後の 32 KB */
+    uint32_t mid = fk.mmMux ? fk.mmRamLow : fk.mmRomMid;
+    uint32_t low = fk.mmRomLow & 0x1F;
+    if (hiHalf) { if ((low & ~mm_lock() & 0x1F) == 0) low |= 1; }
+    else low &= mm_lock();
+    if (!hiHalf && !fk.mode) mid = fk.mmMux ? 0 : fk.mmRomMid;
+    return ((uint32_t)fk.mmRomHigh << 7 | mid << 5 | low) % nb;
 }
 
 void hal_gb_clock(uint16_t n) {
@@ -111,6 +135,7 @@ uint8_t hal_gb_read(uint16_t a) {
     if (!fk_vcc5) fk_power_violations++;
     if (!fk.present) return 0xFF;
     if (a >= 0x8000) { fk.csMisuse++; return 0xFF; }
+    if (fk.kind == FK_MMM01) return fk.rom[mm_rom_bank(a >= 0x4000) * 0x4000 + (a & 0x3FFF)];
     if (fk.kind == FK_TAMA5) {   /* バンク = (レジスタ 1 の bit0 << 4) | レジスタ 0 */
         uint32_t b = a < 0x4000 ? 0 : (uint32_t)(((fk.t5Regs[1] & 1) << 4) | (fk.t5Regs[0] & 0x0F));
         return fk.rom[(b % banks()) * 0x4000 + (a & 0x3FFF)];
@@ -159,6 +184,25 @@ void hal_gb_write(uint16_t a, uint8_t v) {
         else if (a < 0x4000) fk.romHi = v & 1;
         else if (a < 0x6000) { fk.ramBank = v & 0x0F; if (fk.rumble && (v & 0x08)) fk.motorOn++; }
         return;
+    case FK_MMM01:
+        if (a < 0x2000) {
+            fk.ramEn = (v & 0x0F) == 0x0A;
+            if (!fk.mmMapped) { fk.mmRamMask = (v >> 4) & 3; if (v & 0x40) fk.mmMapped = 1; }
+            else if (v & 0x70) fk.mmLockedWrites++;
+        } else if (a < 0x4000) {
+            uint8_t lk = (uint8_t)mm_lock();
+            fk.mmRomLow = (uint8_t)((fk.mmRomLow & lk) | (v & 0x1F & ~lk));
+            if (!fk.mmMapped) fk.mmRomMid = (v >> 5) & 3; else if (v & 0x60) fk.mmLockedWrites++;
+        } else if (a < 0x6000) {
+            fk.mmRamLow = v & 3;
+            if (!fk.mmMapped) { fk.mmRamHigh = (v >> 2) & 3; fk.mmRomHigh = (v >> 4) & 3; fk.mmModeLock = (v >> 6) & 1; }
+            else if (v & 0x7C) fk.mmLockedWrites++;
+        } else {
+            if (!(fk.mmMapped && fk.mmModeLock)) fk.mode = v & 1;
+            if (!fk.mmMapped) { fk.mmMask = (v >> 1) & 0x1F; fk.mmMux = fk.mmNoMux ? 0 : (v >> 6) & 1; }
+            else if (v & 0x7E) fk.mmLockedWrites++;
+        }
+        return;
     case FK_HUC1: case FK_HUC3:
         if (a < 0x2000) {
             fk.hucMode = v & 0x0F;
@@ -185,6 +229,7 @@ static uint8_t *ram_ptr(uint16_t a) {
         uint32_t bank = 0;
         if (fk.kind == FK_MBC1 || fk.kind == FK_MBC1M) bank = fk.mode ? fk.bank2 : 0;
         else if (fk.kind == FK_HUC1 || fk.kind == FK_HUC3) bank = fk.ramBank;
+        else if (fk.kind == FK_MMM01) bank = (uint32_t)fk.mmRamHigh << 2 | (fk.mmMux ? fk.mmRomMid : fk.mmRamLow);
         else if (fk.kind == FK_MBC3 || fk.kind == FK_MBC30 || fk.kind == FK_MBC5) bank = fk.ramBank & ((fk.kind == FK_MBC5 && !fk.rumble) ? 0x0F : 0x07);
         off = bank * 0x2000 + (a & 0x1FFF);
     }
@@ -219,6 +264,7 @@ uint8_t hal_gb_read_ram(uint16_t a) {
         uint8_t *p = ram_ptr(a);
         return p ? *p : 0xFF;
     }
+    if (fk.kind == FK_MMM01 && !fk.mmMapped) return 0xFF;   /* 切り替え前の RAM は分からない */
     if (!fk.ramAlways && !fk.ramEn) return 0xFF;
     if ((fk.kind == FK_MBC3 || fk.kind == FK_MBC30) && fk.ramBank >= 0x08) {
         if (fk_us - fk.rtcLastUs < 4) { fk.rtcMissed++; fk.rtcLastUs = fk_us; return 0xFF; }   /* 速すぎて読めない */
@@ -272,6 +318,7 @@ void hal_gb_write_ram(uint16_t a, uint8_t v) {
         *p = v; fk.ramWrites++;
         return;
     }
+    if (fk.kind == FK_MMM01 && !fk.mmMapped) return;
     if (!fk.ramAlways && !fk.ramEn) return;
     if ((fk.kind == FK_MBC3 || fk.kind == FK_MBC30) && fk.ramBank >= 0x08) return;   /* 時計の書き込みは試さない */
     uint8_t *p = ram_ptr(a);

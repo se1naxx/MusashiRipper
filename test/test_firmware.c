@@ -333,10 +333,10 @@ static void t_unsupported(void) {
     CHECK(mrp1c_gb_info(&C, &gi) == 0 && gi.mapper == MRP1_GB_UNSUPPORTED, "カメラは見分けるが未対応");
     CHECK(mrp1c_read(&C, MRP1_SPACE_ROM, 0, 16, buf, 0) == MRP1_E_UNSUPPORTED, "未対応の ROM は読まない");
 
-    /* MMM01（0x0B）：見分けるだけで、カートには何も書かない（一度切り替えると電源を切るまで戻らないため） */
-    fk_make_rom(FK_NONE, 0x0B, 0x04, 0x02, "MMM01");
+    /* MBC6（0x20）：見分けるだけで、カートには何も書かない */
+    fk_make_rom(FK_NONE, 0x20, 0x04, 0x02, "MBC6");
     connect_gb();
-    CHECK(mrp1c_gb_info(&C, &gi) == 0 && gi.mapper == MRP1_GB_UNSUPPORTED, "MMM01 は見分けるが未対応");
+    CHECK(mrp1c_gb_info(&C, &gi) == 0 && gi.mapper == MRP1_GB_UNSUPPORTED, "MBC6 は見分けるが未対応");
     CHECK(mrp1c_read(&C, MRP1_SPACE_SAVE, 0, 16, buf, 0) == MRP1_E_UNSUPPORTED, "未対応のセーブは読まない");
     mrp1c_abort(&C);                                   /* やめる */
     mrp1c_select(&C, MRP1_SYS_GB);
@@ -422,21 +422,6 @@ static void t_tama5(void) {
     CHECK(mrp1c_read(&C, MRP1_SPACE_ROM, 0x4000, 16, buf, 0) == MRP1_E_NO_CART, "答えないときは ROM のバンク切り替えも失敗で返る");
 }
 
-/* /RES は、MBC1 に見えるカートとヘッダーが読めないときだけ。時計つきのカートには入れない */
-static void t_reset(void) {
-    Mrp1GbInfo gi;
-    fk_make_rom(FK_MBC3, 0x10, 0x06, 0x03, "CLOCK");
-    connect_gb();
-    CHECK(mrp1c_gb_info(&C, &gi) == 0 && mrp1c_read(&C, MRP1_SPACE_RTC, 0, 5, buf, 0) == 0, "時計つきのカートを読む");
-    mrp1c_read(&C, MRP1_SPACE_SAVE, 0, 32768, buf, 0);
-    CHECK(fk.resets == 0, "時計つきのカートには /RES を入れない（%u）", fk.resets);
-    fk_make_rom(FK_MBC1, 0x03, 0x04, 0x03, "MBC1");
-    fk.mode = 1; fk.bank2 = 1;        /* 挿したときのレジスタがでたらめ */
-    connect_gb();
-    CHECK(mrp1c_gb_info(&C, &gi) == 0 && fk.resets == 1 && fk_power_violations == 0, "MBC1 に見えるカートには 5 V で /RES を 1 回入れる");
-    CHECK(memcmp(gi.header, fk.rom + 0x100, 80) == 0, "/RES のあと、本当のヘッダーを読む");
-}
-
 /* HuC1（ポケモンカードGB）・HuC3（ロボットポンコッツ）：ROM とセーブを読む。
    0x0000 は A000-BFFF の行き先を選ぶので、赤外線（0x0E）と HuC3 の時計（0xB-0xD）は一度も選ばない。
    HuC3 は「読むだけ」（0x0）で開き、読み書き（0xA）も選ばない。 */
@@ -471,6 +456,61 @@ static void t_huc(void) {
     }
 }
 
+/* MMM01（桃太郎コレクション2）：/RES のあとメニューが見える。読むたびに /RES してから切り替える */
+static void t_mmm01(void) {
+    static const struct { const char *name; uint8_t type, romCode, ramCode; uint32_t save; } mc[] = {
+        { "MMM01 1 MB＋32 KB（桃太郎コレクション2 の形）", 0x0D, 0x05, 0x03, 32768 },
+        { "MMM01 2 MB、セーブなし",                        0x0B, 0x06, 0x00, 0 },
+        { "MMM01 512 KB＋8 KB",                            0x0D, 0x04, 0x02, 8192 },
+    };
+    for (unsigned i = 0; i < sizeof mc / sizeof mc[0]; i++) {
+        fk_make_rom(FK_MMM01, mc[i].type, mc[i].romCode, mc[i].ramCode, "MENU");   /* 挿したときは 1 本目のゲーム */
+        connect_gb();
+        Mrp1GbInfo gi;
+        CHECK(mrp1c_gb_info(&C, &gi) == 0 && gi.mapper == MRP1_GB_MMM01, "%s：見分ける（%u）", mc[i].name, gi.mapper);
+        CHECK(memcmp(gi.header, fk.rom + fk.romSize - 0x8000 + 0x100, 80) == 0, "%s：メニューのヘッダーを返す", mc[i].name);
+        CHECK(gi.romSize == fk.romSize && gi.saveSize == mc[i].save, "%s：ROM %u、セーブ %u", mc[i].name, gi.romSize, gi.saveSize);
+        int rc = mrp1c_read(&C, MRP1_SPACE_ROM, 0, gi.romSize, buf, 0);
+        CHECK(rc == 0 && memcmp(buf, fk.rom, gi.romSize) == 0, "%s：ROM 全部が 1 バイトも違わない（%d）", mc[i].name, rc);
+        if (mc[i].save) {
+            rc = mrp1c_read(&C, MRP1_SPACE_SAVE, 0, mc[i].save, buf, 0);
+            CHECK(rc == 0 && memcmp(buf, fk.ram, mc[i].save) == 0, "%s：セーブを全部読む（%d）", mc[i].name, rc);
+            rc = mrp1c_read(&C, MRP1_SPACE_ROM, 0x8000, 0x8000, buf, 0);
+            CHECK(rc == 0 && memcmp(buf, fk.rom + 0x8000, 0x8000) == 0, "%s：セーブのあとでも ROM を読める", mc[i].name);
+        } else {
+            CHECK(mrp1c_read(&C, MRP1_SPACE_SAVE, 0, 16, buf, 0) == MRP1_E_UNSUPPORTED, "%s：セーブなし", mc[i].name);
+        }
+        CHECK(mrp1c_gb_info(&C, &gi) == 0 && gi.mapper == MRP1_GB_MMM01, "%s：切り替えたあとの CART_INFO も MMM01", mc[i].name);
+        uint8_t b[6] = { MRP1_SPACE_SAVE, MRP1_MODE_WRITE, 0, 0, 0, 0 };
+        CHECK(mrp1c_call(&C, MRP1_BEGIN, b, 6, 500) == MRP1_E_UNSUPPORTED, "%s：セーブの書き戻しはまだ断る", mc[i].name);
+        CHECK(fk.mmLockedWrites == 0, "%s：切り替えたあと、書けない線に書こうとしない（%u）", mc[i].name, fk.mmLockedWrites);
+        CHECK(fk.ramWrites == 0, "%s：セーブに一度も書かない", mc[i].name);
+        mrp1c_abort(&C);
+    }
+    /* マルチプレクスが効かないカート：メニューと比べて気づき、まちがった ROM を返さない */
+    fk_make_rom(FK_MMM01, 0x0D, 0x05, 0x03, "MENU");
+    fk.mmNoMux = 1;
+    connect_gb();
+    Mrp1GbInfo gi;
+    mrp1c_gb_info(&C, &gi);
+    CHECK(mrp1c_read(&C, MRP1_SPACE_ROM, 0, 0x4000, buf, 0) == MRP1_E_VERIFY, "思った通りに切り替わらないときは失敗を返す");
+}
+
+/* /RES は、MBC1 に見えるカートとヘッダーが読めないときだけ。時計つきのカートには入れない */
+static void t_reset(void) {
+    Mrp1GbInfo gi;
+    fk_make_rom(FK_MBC3, 0x10, 0x06, 0x03, "CLOCK");
+    connect_gb();
+    CHECK(mrp1c_gb_info(&C, &gi) == 0 && mrp1c_read(&C, MRP1_SPACE_RTC, 0, 5, buf, 0) == 0, "時計つきのカートを読む");
+    mrp1c_read(&C, MRP1_SPACE_SAVE, 0, 32768, buf, 0);
+    CHECK(fk.resets == 0, "時計つきのカートには /RES を入れない（%u）", fk.resets);
+    fk_make_rom(FK_MBC1, 0x03, 0x04, 0x03, "MBC1");
+    fk.mode = 1; fk.bank2 = 1;        /* 挿したときのレジスタがでたらめ */
+    connect_gb();
+    CHECK(mrp1c_gb_info(&C, &gi) == 0 && fk.resets == 1 && fk_power_violations == 0, "MBC1 に見えるカートには 5 V で /RES を 1 回入れる");
+    CHECK(memcmp(gi.header, fk.rom + 0x100, 80) == 0, "/RES のあと、本当のヘッダーを読む");
+}
+
 int main(void) {
     printf("MusashiRipper ファームウェアのテスト\n");
     t_hello();
@@ -484,6 +524,7 @@ int main(void) {
     t_unsupported();
     t_tama5();
     t_huc();
+    t_mmm01();
     t_power();
     t_reset();
     CHECK(fk_power_violations == 0, "全部のテストで、5 V でないのにカートに触ったことはない（%d 回）", fk_power_violations);
