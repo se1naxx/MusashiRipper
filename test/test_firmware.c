@@ -203,6 +203,7 @@ static void t_rtc(void) {
     CHECK(rc == 0 && memcmp(r, live, 5) == 0, "時計の 5 バイト（%d）：%u %u %u %u %u", rc, r[0], r[1], r[2], r[3], r[4]);
     CHECK(fk.latches == 1, "0→1 で 1 回写し取る（%d）", fk.latches);
     CHECK(!fk.ramEn && fk.ramBank == 0, "読んだあと時計とバンクを閉じる");
+    CHECK(fk.latchPrev == 0 && fk.clkPulses > 0, "CLK を動かし、0x6000 に 0 を残す（ゲームと同じ）");
     CHECK(fk.csMisuse == 0, "時計は /CS を下げて読む");
     CHECK(fk.rtcMissed == 0, "時計まわりは 4 µs 以上あけて触る（届かなかった %d 回）", fk.rtcMissed);
 

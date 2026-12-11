@@ -126,6 +126,8 @@ void hal_gb_reset(void) {
     for (uint8_t i = 0; i < 20; i++) _delay_ms(1);   /* 落ち着くまで */
 }
 
+void hal_gb_clock(uint16_t n) { hal_delay_us(n); }   /* CLK はつながっていない：時間だけ待つ */
+
 void hal_gb_power(int on) {
     hal_gb_idle();
     vsel(on);

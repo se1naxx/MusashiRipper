@@ -21,6 +21,8 @@ typedef struct FakeCart {
     uint32_t bank1, bank2, romHi, ramBank;
     /* 時計（MBC3） */
     uint8_t rtcLive[5], rtcLatched[5]; int latchPrev; int latches;
+    int latchPending;         /* 0→1 を書いた：CLK が 4 回動いたら写し取る（実物の MBC3 の考え） */
+    uint32_t clkPulses;       /* CLK を動かした回数 */
     /* MBC3 の時計は遅い：時計まわりの読み書きは、前の読み書きから 4 µs あけないと受け付けない（Pan Docs） */
     uint64_t rtcLastUs; int rtcMissed;   /* 受け付けなかった回数 */
     /* MBC7 の EEPROM */

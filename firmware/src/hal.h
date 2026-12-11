@@ -19,6 +19,9 @@ void    hal_gb_power(int on);
 /* カートの /RES を少しのあいだ LOW にして戻す。本物のゲームボーイが電源を入れるたびにすることと同じ。
    MBC のレジスタが、電源を入れたときの状態に戻る（セーブは消えない）。 */
 void    hal_gb_reset(void);
+/* カートの CLK（ゲームボーイの PHI、約 1 MHz）を n 回動かす。終わったら LOW に戻す。
+   CLK のつながっていない基板は、同じくらいの時間だけ待つ。 */
+void    hal_gb_clock(uint16_t n);
 void    hal_gb_idle(void);                       /* /RD・/WR・/CS を HIGH、データ線を入力に */
 uint8_t hal_gb_read(uint16_t addr);              /* /CS HIGH のまま /RD を下げて読む（0000-7FFF） */
 void    hal_gb_write(uint16_t addr, uint8_t v);  /* /CS HIGH のまま /WR を下げて書く（MBC のレジスタ） */
