@@ -96,6 +96,10 @@ uint8_t gb_detect(void) {
         for (uint8_t i = 0; i < 80; i++) gb_cart.header[i] = hal_gb_read((uint16_t)(0x0100 + i));
     }
     if (!header_sum_ok(h)) return MRP1_E_NO_CART;
+    /* 合計がたまたま合っても、ROM の大きさ（0x0148）がありえない値なら読めていない（浮いたバスなど）。
+       2026-12-11：G-MMC1 で、ほとんど 0xFF のヘッダーが「HuC1・ROM 0 KB」と見えた。違う種類として
+       レジスタに書かないように、ここで止める。 */
+    if (h[0x48] > 8) return MRP1_E_NO_CART;
 
     uint8_t t = h[0x47], romCode = h[0x48], ramCode = h[0x49];
     gb_cart.type = t;

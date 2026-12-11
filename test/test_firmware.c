@@ -399,6 +399,10 @@ static void t_header_diag(void) {
     int rc = mrp1c_call(&C, MRP1_CART_INFO, 0, 0, 500);
     CHECK(rc == MRP1_E_NO_CART && C.respLen == 81 && C.resp[1] == 0xFF && C.resp[80] == 0xFF,
           "読めないときも、ヘッダー 80 バイトを返す（%d、%u）", rc, C.respLen);
+    /* 合計だけ合う、ほとんど 0xFF のヘッダー（種類 0xFF・ROM の大きさ 0xFF）は読めていないとみなす */
+    fk.rom[0x14D] = 0x00;   /* 0xFF が並ぶと合計は 0 になる */
+    rc = mrp1c_call(&C, MRP1_CART_INFO, 0, 0, 500);
+    CHECK(rc == MRP1_E_NO_CART, "合計だけ合うでたらめなヘッダーは、HuC1 などと見なさない（%d）", rc);
 }
 
 static void t_tama5(void) {
