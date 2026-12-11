@@ -371,22 +371,27 @@ static void rtc_w(uint16_t a, uint8_t v) { W(a, v); hal_gb_clock(RTC_CLOCKS); }
    命令 0x5n・0x4n：時計のメモリの場所（上・下 4 ビット）、命令 0x10：その場所を読んで、場所を 1 進める
    時刻を変える命令（0x3n＝書く、0x61＝$00〜$05 を時刻にする）と、音（0x6E）、赤外線（0x0E）は使わない。
    MusashiGB の .sav は、時計のメモリ 256 ニブルをそのまま持つので、場所 0〜255 をそのまま返す。 */
+/* 用意を待つ。マイコンが忙しいと何 ms もかかることがある（ゲームも、だめならあとでやり直す）。
+   2026-12-11 の実機：1 回目は読めたが、続けて読むと「用意ができない」で止まった。前の版は 5000 回
+   （速いバスでは約 10 ms）であきらめていたので、時間で数えて 300 ms まで待つ。待つあいだは、
+   本物のゲームボーイと同じように CLK を動かしておく。 */
+#define H3_WAIT_POLLS 20000u   /* 1 回に CLK 16 回（約 16 µs 以上）→ 300 ms 以上 */
 static uint8_t h3_ready(void) {
     W(0x0000, 0x0D);
-    uint32_t t0 = hal_millis();
-    for (uint16_t tries = 0; tries < 5000u; tries++) {
+    for (uint16_t tries = 0; tries < H3_WAIT_POLLS; tries++) {
         if (hal_gb_read_ram(0xA000) & 1) return 1;
-        if (hal_millis() - t0 > 50) break;
+        hal_gb_clock(16);
     }
     W(0x0000, 0x00);
     return 0;
 }
 static uint8_t h3_cmd(uint8_t c) {
     if (!h3_ready()) return 0;
-    hal_delay_us(12);                    /* ゲームも少し待ってから送る */
+    hal_gb_clock(48);                    /* ゲームも少し待ってから送る（約 48 µs） */
     W(0x0000, 0x0B); hal_gb_write_ram(0xA000, c);
     W(0x0000, 0x0D); hal_gb_write_ram(0xA000, 0xFE);
     W(0x0000, 0x00);
+    hal_gb_clock(16);
     return 1;
 }
 static uint8_t h3_answer(uint8_t *v) {

@@ -483,6 +483,9 @@ static void t_huc3_rtc(void) {
     rc = mrp1c_read(&C, MRP1_SPACE_SAVE, 0, 32768, buf, 0);
     CHECK(rc == 0 && memcmp(buf, fk.ram, 32768) == 0, "HuC3 の時計：そのあとセーブも正しく読める");
     CHECK(fk.csMisuse == 0, "HuC3 の時計：/CS を下げずに A000-BFFF を触っていない");
+    fk.h3Busy = 15000;   /* とても忙しい（実機で 10 ms 以上かかった）ときも、待って読める */
+    rc = mrp1c_read(&C, MRP1_SPACE_RTC, 0, 3, buf, 0);
+    CHECK(rc == 0 && buf[0] == 6, "HuC3 の時計：忙しくても待って読む（%d）", rc);
     fk.h3Dead = 1;
     CHECK(mrp1c_read(&C, MRP1_SPACE_RTC, 0, 6, buf, 0) == MRP1_E_NO_CART, "HuC3 の時計：答えない時計では止まらずに失敗で返る");
     CHECK(fk.hucMode == 0x00, "HuC3 の時計：失敗しても「RAM を読むだけ」に戻す");

@@ -47,7 +47,7 @@ typedef struct FakeCart {
     uint32_t hucRwSelects;    /* HuC3 の RAM 読み書きを選んだ回数（読むだけなら 0） */
     uint32_t hucIgnoredWrites;   /* 書けない状態で A000-BFFF に書いた回数 */
     /* HuC3 の時計（Pan Docs）：0xB に命令、0xD に 0xFE で動く、0xC で答え、0xD の bit0 = 用意 */
-    uint8_t h3Nib[256], h3Addr, h3Mail, h3Resp, h3Busy;
+    uint8_t h3Nib[256], h3Addr, h3Mail, h3Resp; uint16_t h3Busy;
     uint16_t h3Min, h3Day;    /* 動いている時刻（分・日） */
     uint32_t h3Cmds;          /* 動いた命令の数 */
     uint32_t h3TimeWrites;    /* 時計を変える命令（0x3n・0x61）や知らない命令が動いた回数（0 でなければいけない） */
