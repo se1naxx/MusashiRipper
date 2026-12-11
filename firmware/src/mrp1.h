@@ -6,8 +6,8 @@
 #define MR_MRP1_H
 #include <stdint.h>
 
-#define MR_FW_MAJOR 0
-#define MR_FW_MINOR 1
+#define MR_FW_MAJOR 1
+#define MR_FW_MINOR 0
 #define MR_FW_PATCH 0
 #define MR_FW_NAME "MusashiRipper"
 
