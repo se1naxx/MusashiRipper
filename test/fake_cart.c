@@ -12,6 +12,7 @@ FakeCart fk;
 uint32_t fk_now_ms;
 uint8_t fk_uart[1 << 22]; uint32_t fk_uart_len;
 int fk_drop_replies;
+uint64_t fk_us = 1000;
 int fk_vcc5, fk_power_ons, fk_power_offs, fk_power_violations;
 
 void fk_reset(void) {
@@ -93,6 +94,13 @@ void hal_gb_reset(void) {   /* MBC のレジスタを電源を入れたときの
     fk.bank1 = 1; fk.bank2 = 0; fk.romHi = 0; fk.ramBank = 0;
 }
 
+void hal_gb_clock(uint16_t n) {
+    if (!fk_vcc5) fk_power_violations++;
+    fk.clkPulses += n;
+    fk_us += n;                               /* 約 1 MHz */
+    if (fk.latchPending && n >= 4) { memcpy(fk.rtcLatched, fk.rtcLive, 5); fk.latches++; fk.latchPending = 0; }
+}
+
 void hal_gb_power(int on) {
     if (on && !fk_vcc5) fk_power_ons++;
     if (!on && fk_vcc5) fk_power_offs++;
@@ -135,11 +143,13 @@ void hal_gb_write(uint16_t a, uint8_t v) {
         }
         return;
     case FK_MBC3: case FK_MBC30:
-        if (a < 0x2000) fk.ramEn = (v & 0x0F) == 0x0A;
+        if (a < 0x2000) { fk.ramEn = (v & 0x0F) == 0x0A; fk.rtcLastUs = fk_us; }
         else if (a < 0x4000) fk.bank1 = v & (fk.kind == FK_MBC30 ? 0xFF : 0x7F);
-        else if (a < 0x6000) fk.ramBank = v;
+        else if (a < 0x6000) { fk.ramBank = v; if (v >= 0x08) fk.rtcLastUs = fk_us; }
         else {
-            if (fk.latchPrev == 0 && v == 1) { memcpy(fk.rtcLatched, fk.rtcLive, 5); fk.latches++; }
+            if (fk_us - fk.rtcLastUs < 4) { fk.rtcMissed++; fk.rtcLastUs = fk_us; return; }   /* 速すぎて届かない */
+            fk.rtcLastUs = fk_us;
+            if (fk.latchPrev == 0 && v == 1) fk.latchPending = 1;   /* CLK が来るまで写し取らない */
             fk.latchPrev = v;
         }
         return;
@@ -211,6 +221,8 @@ uint8_t hal_gb_read_ram(uint16_t a) {
     }
     if (!fk.ramAlways && !fk.ramEn) return 0xFF;
     if ((fk.kind == FK_MBC3 || fk.kind == FK_MBC30) && fk.ramBank >= 0x08) {
+        if (fk_us - fk.rtcLastUs < 4) { fk.rtcMissed++; fk.rtcLastUs = fk_us; return 0xFF; }   /* 速すぎて読めない */
+        fk.rtcLastUs = fk_us;
         if (fk.ramBank <= 0x0C) return fk.rtcLatched[fk.ramBank - 0x08];
         return 0xFF;
     }
@@ -313,7 +325,7 @@ static void mbc7_ee_clock(void) {
 }
 
 uint32_t hal_millis(void) { return fk_now_ms; }
-void hal_delay_us(uint16_t us) { (void)us; }
+void hal_delay_us(uint16_t us) { fk_us += us; }
 void hal_led(int on) { (void)on; }
 void hal_uart_write(const uint8_t *p, uint16_t n) {
     if (fk_drop_replies > 0) { fk_drop_replies--; return; }

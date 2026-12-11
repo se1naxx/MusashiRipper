@@ -302,19 +302,30 @@ static void ee_read_bytes(uint32_t addr, uint16_t len, uint8_t *out) {
 
 /* ------------------------------------------------------------------ 時計（MBC3） */
 
+/* MBC3 の時計は、カートの遅い時計の回路で動いている。Pan Docs（MBC3）：時計まわりの読み書きは、
+   1 回ごとに 4 µs（通常速度で 4 M サイクル）あけること。
+   2026-12-07〜11 の実機：何分あけて吸い出しても、時計がまったく同じ値のことが多かった（写し取りが効かない）。
+   本物のゲームボーイは CLK（PHI）をいつも動かしているが、吸い出し機は LOW のままだった。
+   MBC3 の写し取りは CLK で動いていると考え、時計に触るたびに CLK を 64 回（約 64 µs）動かす。
+   ゲーム自身（クリスタル $059C・$2FA9・$2FB9）と同じく、終わったら 0x6000 に 0 を書いておく。 */
+#define RTC_CLOCKS 64u
+static void rtc_w(uint16_t a, uint8_t v) { W(a, v); hal_gb_clock(RTC_CLOCKS); }
+
 static uint8_t read_rtc(uint32_t addr, uint16_t len, uint8_t *out) {
     if (!(gb_cart.flags & MRP1_GBF_RTC)) return MRP1_E_UNSUPPORTED;
     if (addr > 5 || len > 5 - addr) return MRP1_E_RANGE;
-    W(0x0000, 0x0A);
-    W(0x6000, 0x00); W(0x6000, 0x01);   /* 0 → 1 で写し取る */
-    hal_delay_us(10);
+    hal_gb_clock(RTC_CLOCKS);           /* 前の読み書き（ヘッダーなど）からもあける */
+    rtc_w(0x0000, 0x0A);
+    rtc_w(0x6000, 0x00);                /* 0 → 1 で写し取る */
+    rtc_w(0x6000, 0x01);
     for (uint16_t i = 0; i < len; i++) {
-        W(0x4000, (uint8_t)(0x08 + addr + i));
-        hal_delay_us(10);
+        rtc_w(0x4000, (uint8_t)(0x08 + addr + i));
         out[i] = hal_gb_read_ram(0xA000);   /* SRAM と同じく /CS を下げて読む */
+        hal_gb_clock(RTC_CLOCKS);
     }
-    W(0x4000, 0x00);
-    W(0x0000, 0x00);
+    rtc_w(0x6000, 0x00);                /* 次の 0 → 1 に備える（ゲームと同じ） */
+    rtc_w(0x4000, 0x00);
+    rtc_w(0x0000, 0x00);
     hal_gb_idle();
     return MRP1_OK;
 }
