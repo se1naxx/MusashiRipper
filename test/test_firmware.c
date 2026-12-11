@@ -391,6 +391,16 @@ static void t_power(void) {
 }
 
 /* たまごっち（TAMA5）：ROM と 32 バイトの内部 RAM を読むだけ。書く命令・時計の命令は出さない */
+/* ヘッダーが読めないカート：失敗でも、読んだ 80 バイトを返す（空っぽのカートか、接触かを見分けるため） */
+static void t_header_diag(void) {
+    fk_make_rom(FK_MBC5, 0x19, 0x02, 0x00, "BLANK");
+    memset(fk.rom, 0xFF, fk.romSize);
+    connect_gb();
+    int rc = mrp1c_call(&C, MRP1_CART_INFO, 0, 0, 500);
+    CHECK(rc == MRP1_E_NO_CART && C.respLen == 81 && C.resp[1] == 0xFF && C.resp[80] == 0xFF,
+          "読めないときも、ヘッダー 80 バイトを返す（%d、%u）", rc, C.respLen);
+}
+
 static void t_tama5(void) {
     fk_make_rom(FK_TAMA5, 0xFD, 0x04, 0x00, "GB TAMAGOTCHI 3");   /* 512 KB */
     connect_gb();
@@ -568,6 +578,7 @@ int main(void) {
     t_session_order();
     t_protocol();
     t_unsupported();
+    t_header_diag();
     t_tama5();
     t_huc();
     t_huc3_rtc();
