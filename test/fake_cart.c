@@ -260,7 +260,13 @@ uint8_t hal_gb_read_ram(uint16_t a) {
         uint8_t md = fk.hucMode;
         int ram = fk.kind == FK_HUC1 ? md != 0x0E : (md == 0x00 || md == 0x0A);
         if (md == 0x0E) return 0xC0;            /* 赤外線：光なし */
-        if (!ram) return fk.kind == FK_HUC3 && md == 0x0D ? 0x01 : 0xFF;
+        if (fk.kind == FK_HUC3 && md == 0x0D) {        /* 用意ができたか */
+            if (fk.h3Dead) return 0xFE;
+            if (fk.h3Busy) { fk.h3Busy--; return 0xFE; }
+            return 0xFF;
+        }
+        if (fk.kind == FK_HUC3 && md == 0x0C) return (uint8_t)(0xA0 | fk.h3Resp);   /* 上の 4 ビットは当てにしない */
+        if (!ram) return 0xFF;
         uint8_t *p = ram_ptr(a);
         return p ? *p : 0xFF;
     }
@@ -312,6 +318,22 @@ void hal_gb_write_ram(uint16_t a, uint8_t v) {
     if (fk.kind == FK_HUC1 || fk.kind == FK_HUC3) {
         uint8_t md = fk.hucMode;
         int rw = fk.kind == FK_HUC1 ? md != 0x0E : md == 0x0A;
+        if (fk.kind == FK_HUC3 && md == 0x0B) { fk.h3Mail = v; return; }
+        if (fk.kind == FK_HUC3 && md == 0x0D) {
+            if (v & 1) return;
+            uint8_t c = fk.h3Mail >> 4, n = fk.h3Mail & 0x0F;
+            fk.h3Cmds++; fk.h3Busy = 2;
+            if (c == 1) { fk.h3Resp = fk.h3Nib[fk.h3Addr] & 0x0F; fk.h3Addr++; }
+            else if (c == 4) fk.h3Addr = (uint8_t)((fk.h3Addr & 0xF0) | n);
+            else if (c == 5) fk.h3Addr = (uint8_t)((fk.h3Addr & 0x0F) | n << 4);
+            else if (c == 6 && n == 0) {
+                for (int i = 0; i < 3; i++) fk.h3Nib[i] = (fk.h3Min >> (4 * i)) & 0x0F;
+                for (int i = 0; i < 3; i++) fk.h3Nib[3 + i] = (fk.h3Day >> (4 * i)) & 0x0F;
+            }
+            else if (c == 6 && n == 2) fk.h3Resp = 1;
+            else fk.h3TimeWrites++;
+            return;
+        }
         if (!rw) { fk.hucIgnoredWrites++; return; }
         uint8_t *p = ram_ptr(a);
         if (!p) return;

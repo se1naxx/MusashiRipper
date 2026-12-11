@@ -436,15 +436,16 @@ static void t_huc(void) {
         connect_gb();
         Mrp1GbInfo gi;
         CHECK(mrp1c_gb_info(&C, &gi) == 0 && gi.mapper == hc[i].mapper, "%s：見分ける（%u）", hc[i].name, gi.mapper);
-        CHECK(gi.romSize == fk.romSize && gi.saveSize == 32768 && gi.flags == MRP1_GBF_BATTERY,
-              "%s：ROM %u、セーブ 32 KB、電池あり、時計は出さない（%u、%02X）", hc[i].name, gi.romSize, gi.saveSize, gi.flags);
+        uint8_t wantFlags = (uint8_t)(MRP1_GBF_BATTERY | (hc[i].kind == FK_HUC3 ? MRP1_GBF_RTC : 0));
+        CHECK(gi.romSize == fk.romSize && gi.saveSize == 32768 && gi.flags == wantFlags,
+              "%s：ROM %u、セーブ 32 KB、電池あり、時計は HuC3 だけ（%u、%02X）", hc[i].name, gi.romSize, gi.saveSize, gi.flags);
         int rc = mrp1c_read(&C, MRP1_SPACE_ROM, 0, gi.romSize, buf, 0);
         CHECK(rc == 0 && memcmp(buf, fk.rom, gi.romSize) == 0, "%s：ROM が 1 バイトも違わない（%d）", hc[i].name, rc);
         rc = mrp1c_read(&C, MRP1_SPACE_SAVE, 0, 32768, buf, 0);
         CHECK(rc == 0 && memcmp(buf, fk.ram, 32768) == 0, "%s：セーブ 4 バンクを正しく読む（%d）", hc[i].name, rc);
         rc = mrp1c_read(&C, MRP1_SPACE_SAVE, 0x5FF0, 32, buf, 0);
         CHECK(rc == 0 && memcmp(buf, fk.ram + 0x5FF0, 32) == 0, "%s：バンクの境目をまたいで読む", hc[i].name);
-        CHECK(mrp1c_read(&C, MRP1_SPACE_RTC, 0, 5, buf, 0) == MRP1_E_UNSUPPORTED, "%s：時計はまだ読まない", hc[i].name);
+        if (hc[i].kind == FK_HUC1) CHECK(mrp1c_read(&C, MRP1_SPACE_RTC, 0, 5, buf, 0) == MRP1_E_UNSUPPORTED, "%s：時計はない", hc[i].name);
         uint8_t b[6] = { MRP1_SPACE_SAVE, MRP1_MODE_WRITE, 0x00, 0x80, 0, 0 };
         CHECK(mrp1c_call(&C, MRP1_BEGIN, b, 6, 500) == MRP1_E_UNSUPPORTED, "%s：セーブの書き戻しはまだ断る", hc[i].name);
         mrp1c_abort(&C);
@@ -454,6 +455,40 @@ static void t_huc(void) {
         CHECK(fk.ramWrites == 0 && fk.hucIgnoredWrites == 0, "%s：セーブに一度も書かない（%u、%u）", hc[i].name, fk.ramWrites, fk.hucIgnoredWrites);
         CHECK(fk.csMisuse == 0, "%s：/CS を下げずに A000-BFFF を触っていない", hc[i].name);
     }
+}
+
+/* HuC3 の時計：命令 0x60 で時刻を $00〜$05 に写し、場所 0 から 256 ニブルを読む。時計を変える命令は送らない */
+static void t_huc3_rtc(void) {
+    fk_make_rom(FK_HUC3, 0xFE, 0x05, 0x03, "ROBOPON");
+    for (int i = 0; i < 256; i++) fk.h3Nib[i] = (uint8_t)((i * 7 + 3) & 0x0F);
+    fk.h3Min = 0x2A5; fk.h3Day = 0x123;       /* 11:17・291 日目 */
+    connect_gb();
+    Mrp1GbInfo gi;
+    CHECK(mrp1c_gb_info(&C, &gi) == 0 && (gi.flags & MRP1_GBF_RTC), "HuC3 の時計：時計ありと知らせる（%02X）", gi.flags);
+    int rc = mrp1c_read(&C, MRP1_SPACE_RTC, 0, 256, buf, 0);
+    int same = 1;
+    for (int i = 6; i < 256; i++) if (buf[i] != fk.h3Nib[i]) same = 0;
+    CHECK(rc == 0 && same, "HuC3 の時計：256 ニブルを読む（%d）", rc);
+    CHECK(buf[0] == 5 && buf[1] == 0xA && buf[2] == 2 && buf[3] == 3 && buf[4] == 2 && buf[5] == 1,
+          "HuC3 の時計：$00〜$05 は今の時刻（%X %X %X %X %X %X）", buf[0], buf[1], buf[2], buf[3], buf[4], buf[5]);
+    fk.h3Min = 0x2A6;
+    rc = mrp1c_read(&C, MRP1_SPACE_RTC, 0, 3, buf, 0);
+    CHECK(rc == 0 && buf[0] == 6 && buf[1] == 0xA && buf[2] == 2, "HuC3 の時計：もう一度読むと、進んだ時刻");
+    rc = mrp1c_read(&C, MRP1_SPACE_RTC, 0xF0, 16, buf, 0);
+    CHECK(rc == 0 && memcmp(buf, fk.h3Nib + 0xF0, 16) == 0, "HuC3 の時計：途中の場所から読む");
+    CHECK(mrp1c_read(&C, MRP1_SPACE_RTC, 0xF0, 17, buf, 0) == MRP1_E_RANGE, "HuC3 の時計：256 を超えると範囲外");
+    CHECK(fk.h3TimeWrites == 0, "HuC3 の時計：時計を変える命令を一度も送らない（%u）", fk.h3TimeWrites);
+    CHECK(fk.hucMode == 0x00, "HuC3 の時計：終わったら「RAM を読むだけ」に戻す（%X）", fk.hucMode);
+    CHECK(fk.irSelects == 0 && fk.hucRwSelects == 0 && fk.ramWrites == 0, "HuC3 の時計：赤外線・RAM の読み書きは選ばない");
+    rc = mrp1c_read(&C, MRP1_SPACE_SAVE, 0, 32768, buf, 0);
+    CHECK(rc == 0 && memcmp(buf, fk.ram, 32768) == 0, "HuC3 の時計：そのあとセーブも正しく読める");
+    CHECK(fk.csMisuse == 0, "HuC3 の時計：/CS を下げずに A000-BFFF を触っていない");
+    fk.h3Busy = 15000;   /* とても忙しい（実機で 10 ms 以上かかった）ときも、待って読める */
+    rc = mrp1c_read(&C, MRP1_SPACE_RTC, 0, 3, buf, 0);
+    CHECK(rc == 0 && buf[0] == 6, "HuC3 の時計：忙しくても待って読む（%d）", rc);
+    fk.h3Dead = 1;
+    CHECK(mrp1c_read(&C, MRP1_SPACE_RTC, 0, 6, buf, 0) == MRP1_E_NO_CART, "HuC3 の時計：答えない時計では止まらずに失敗で返る");
+    CHECK(fk.hucMode == 0x00, "HuC3 の時計：失敗しても「RAM を読むだけ」に戻す");
 }
 
 /* MMM01（桃太郎コレクション2）：/RES のあとメニューが見える。読むたびに /RES してから切り替える */
@@ -524,6 +559,7 @@ int main(void) {
     t_unsupported();
     t_tama5();
     t_huc();
+    t_huc3_rtc();
     t_mmm01();
     t_power();
     t_reset();
