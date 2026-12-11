@@ -7,7 +7,7 @@
 #define FAKE_CART_H
 #include <stdint.h>
 
-enum { FK_NONE, FK_MBC1, FK_MBC1M, FK_MBC2, FK_MBC3, FK_MBC30, FK_MBC5, FK_MBC7, FK_TAMA5, FK_HUC1, FK_HUC3, FK_MMM01 };
+enum { FK_NONE, FK_MBC1, FK_MBC1M, FK_MBC2, FK_MBC3, FK_MBC30, FK_MBC5, FK_MBC7, FK_TAMA5, FK_HUC1, FK_HUC3, FK_MMM01, FK_GBMEM };
 
 typedef struct FakeCart {
     int present;
@@ -59,6 +59,10 @@ typedef struct FakeCart {
     uint8_t mmRomLow, mmRomMid, mmRomHigh, mmRamLow, mmRamHigh, mmMask, mmRamMask;
     int mmNoMux;              /* 1 なら、マルチプレクスが効かない（思った通りに動かないカート） */
     uint32_t mmLockedWrites;  /* 切り替えたあとで、書けない線に書こうとした回数 */
+    /* GB メモリ（G-MMC1）：0x0120〜0x013F の隠し窓。0x013F ← 0xA5 で 0x0120 の命令が動く */
+    uint8_t gbRegs[32]; int gbMmcOn, gbAll;   /* 隠し窓が開いている・全部を見せている */
+    uint32_t gbBadCmds;       /* 読むため以外の命令（書く・地図の切り替え）が動いた回数（0 でなければいけない） */
+    uint32_t gbEnters;        /* 全部を見せた回数 */
     uint32_t resets;          /* /RES を入れた回数 */
     int motorOn;              /* MBC5 の振動が動いた回数 */
     int csMisuse;             /* /CS を下げずに A000-BFFF を触った回数 */

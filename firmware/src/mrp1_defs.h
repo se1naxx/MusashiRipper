@@ -86,6 +86,7 @@
 #define MRP1_GB_HUC1   9   /* ハドソン HuC1（ポケモンカードGB など）：ROM とセーブを読むだけ。赤外線は使わない */
 #define MRP1_GB_HUC3  10   /* ハドソン HuC3（ロボットポンコッツ など）：ROM とセーブを読むだけ。時計と赤外線は使わない */
 #define MRP1_GB_MMM01 11   /* MMM01（桃太郎コレクション2 など、何本かを 1 本にしたカート）：ROM とセーブを読むだけ */
+#define MRP1_GB_GBMEM 12   /* GB メモリカートリッジ（G-MMC1、ニンテンドウパワー）：フラッシュ 1 MB とセーブ 128 KB を読むだけ */
 #define MRP1_GB_UNSUPPORTED 0xFF
 
 /* GB の印（CART_INFO） */

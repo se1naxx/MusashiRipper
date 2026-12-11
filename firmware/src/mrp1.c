@@ -95,8 +95,8 @@ static void handle(uint8_t seq, uint8_t cmd, const uint8_t *p, uint16_t n) {
         if (n != 0) { st = MRP1_E_FORMAT; break; }
         if (selected != MRP1_SYS_GB) { st = selected ? MRP1_E_UNSUPPORTED : MRP1_E_ORDER; break; }
         st = gb_detect();
-        if (st) break;
         for (uint8_t i = 0; i < MRP1_GB_HEADER_LEN; i++) o[1 + i] = gb_cart.header[i];
+        if (st) { if (st == MRP1_E_NO_CART) olen = 81; break; }   /* 読めなかったヘッダーも返す（原因を調べるため） */
         o[81] = gb_cart.mapper;
         wr32(o + 82, gb_cart.romSize);
         wr32(o + 86, gb_cart.saveSize);
