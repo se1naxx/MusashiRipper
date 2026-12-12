@@ -64,6 +64,9 @@
 #define MRP1_SPACE_SAVE 1
 #define MRP1_SPACE_RTC  2
 #define MRP1_SPACE_MAP  3   /* GB メモリ（G-MMC1）の隠れた地図 256 バイト（読むだけ） */
+#define MRP1_SPACE_FLASHID 4  /* GB メモリのフラッシュの ID とセクター保護 18 バイト（読むだけ）：
+                                 [0] メーカー [1] 品番 [2+2n] ブロック n の前半 64 KB の保護 [3+2n] 後半（n = 0〜7、1 = 保護、0xEE = そのバンクで ID 読みに入れなかった） */
+#define MRP1_FLASHID_LEN 18
 
 /* BEGIN のモード */
 #define MRP1_MODE_READ  0
