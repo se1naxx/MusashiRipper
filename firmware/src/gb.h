@@ -26,6 +26,9 @@ uint8_t gb_begin(uint8_t space, uint8_t mode, uint32_t total);
 uint8_t gb_write(uint8_t space, uint32_t addr, const uint8_t *data, uint16_t len, uint16_t *mismatch);
 uint8_t gb_commit(uint16_t *mismatch);
 uint8_t gb_begin_flash(uint32_t start, uint32_t len);       /* GB メモリ：空きブロックに書く準備（W1） */
+/* 直前のフラッシュの WRITE の様子（止まったときの手がかり） */
+typedef struct { uint32_t failAddr; uint16_t ok, late; uint8_t head[8]; } GbFlashDiag;
+const GbFlashDiag *gb_flash_diag(void);
 void    gb_abort(void);                                   /* カートを安全な状態に戻す */
 
 #endif

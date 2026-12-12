@@ -609,6 +609,8 @@ uint8_t gb_read(uint8_t space, uint32_t addr, uint16_t len, uint8_t *out) {
    - 書いたらすぐ読み戻して比べる。違ったら、その場で止める（残りは書かない）
    命令の番地：5555 には A14 = 1 が要る（A14 はバンクの最下位ビット）。だから命令は奇数のバンクで送り、
    書く場所が偶数のバンクなら、命令のあとにバンクを切り替える（窓への書き込みは、あとからデータで上書きされる位置にしか入らない仮説）。 */
+static GbFlashDiag fd;
+const GbFlashDiag *gb_flash_diag(void) { return &fd; }
 static void gbm_bank(uint8_t b) { gbm_cmd(0x11); W(0x2000, b); gbm_cmd(0x10); }
 static uint8_t flash_page(uint32_t fa, const uint8_t *d, uint16_t *bad) {
     uint8_t bank = (uint8_t)(fa >> 14);
@@ -644,6 +646,17 @@ static uint8_t flash_page(uint32_t fa, const uint8_t *d, uint16_t *bad) {
     fw(0x0000, 0xF0); fw(0x0000, 0xF0);
     for (uint8_t i = 0; i < MRP1_FLASH_PAGE; i++)
         if (hal_gb_read((uint16_t)(cpu + i)) != d[i]) (*bad)++;
+    /* 読み戻しが合わなくても、すぐには決めない（2026-12-12 実機：止めたページに、あとで正しい中身が入っていた）。
+       チップがまだ書いている途中かもしれないので、1 ms ずつ最大 100 回、F0 を送って読み直す。読むだけ。合えば成功 */
+    for (uint8_t t = 0; *bad && t < 100; t++) {
+        hal_delay_us(1000);
+        fw(0x0000, 0xF0); fw(0x0000, 0xF0);
+        uint16_t b = 0;
+        for (uint8_t i = 0; i < MRP1_FLASH_PAGE; i++) if (hal_gb_read((uint16_t)(cpu + i)) != d[i]) b++;
+        if (!b) fd.late++;
+        *bad = b;
+    }
+    if (*bad) { fd.failAddr = fa; for (uint8_t i = 0; i < 8; i++) fd.head[i] = hal_gb_read((uint16_t)(cpu + i)); }
     return *bad ? MRP1_E_VERIFY : MRP1_OK;
 }
 
@@ -662,6 +675,8 @@ uint8_t gb_begin_flash(uint32_t start, uint32_t len) {
 
 static uint8_t write_flash(uint32_t addr, const uint8_t *data, uint16_t len, uint16_t *mismatch) {
     if (!ws.active || !ws.flash) return MRP1_E_ORDER;
+    fd.failAddr = 0xFFFFFFFFu; fd.ok = 0; fd.late = 0;
+    for (uint8_t i = 0; i < 8; i++) fd.head[i] = 0;
     if (addr != ws.next || (len % MRP1_FLASH_PAGE) || len > ws.total - addr) { ws.active = 0; return MRP1_E_ORDER; }
     /* 書いてよいカートだと、積極的に分かったときだけ書く（見分けがつかなければ書かない側に倒す）：
        ヘッダーで GB メモリと見分けたうえで、①隠し窓を開けると窓のしるし（0120 = 21、0125〜0127 = 87 78 5A）が見え、
@@ -677,8 +692,11 @@ static uint8_t write_flash(uint32_t addr, const uint8_t *data, uint16_t len, uin
         if (mk != 0xC2 || dv != 0x89) rc = MRP1_E_UNSUPPORTED;
     }
     uint16_t bad = 0;
-    for (uint16_t o = 0; o < len && rc == MRP1_OK; o = (uint16_t)(o + MRP1_FLASH_PAGE))
+    for (uint16_t o = 0; o < len && rc == MRP1_OK; o = (uint16_t)(o + MRP1_FLASH_PAGE)) {
         rc = flash_page(addr + o, data + o, &bad);
+        if (rc == MRP1_OK) fd.ok++;
+        else if (rc == MRP1_E_RANGE) fd.failAddr = addr + o;   /* 空きでも同じでもなかったページ */
+    }
     gbm_cmd(0x11);
     gbm_exit();
     *mismatch = bad;

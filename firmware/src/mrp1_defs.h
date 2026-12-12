@@ -69,7 +69,9 @@
 #define MRP1_FLASHID_LEN 18
 #define MRP1_SPACE_FLASH 5   /* GB メモリのフラッシュに書く（W1：空きブロック 3〜7 の本体だけ）。
                                 BEGIN は 10 バイト：space・mode・始めの番地（4）・長さ（4）。番地と長さは 128 の倍数。
-                                WRITE の番地はフラッシュの番地そのもの。書く前に FF か確かめ、FF でなければ書かない */
+                                WRITE の番地はフラッシュの番地そのもの。書く前に FF か確かめ、FF でなければ書かない。
+                                WRITE の答え（19 バイト）：結果・違ったバイト数（2）・止まったページの番地（4、なければ FFFFFFFF）・
+                                この WRITE で合ったページ数（2）・待ち直して合ったページ数（2）・止まったページの頭 8 バイト */
 #define MRP1_FLASH_MIN   0x60000u   /* ブロック 3 の先頭。これより前（メニュー・カービィ）には書かない */
 #define MRP1_FLASH_END   0x100000u
 #define MRP1_FLASH_PAGE  128u

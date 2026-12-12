@@ -78,6 +78,9 @@ typedef struct FakeCart {
     uint32_t gbProtHit;       /* 保護されたセクターに書こうとした数 */
     uint32_t gbProgOverwrite; /* FF でないところに書いた数（0 でなければいけない） */
     int gbProgFail;
+    uint32_t gbFailFrom;      /* 0 でなければ、この回数より後の書き始めは失敗（中身が変わらない） */
+    uint32_t gbLateReads;     /* 0 でなければ、書き終わりの知らせのあと、この回数読むまで中身が入らない（遅いチップ） */
+    uint32_t gbPending, gbPendingBase; uint8_t gbPendingBuf[128];
     int gbDataPoll;           /* 1：標準品の答え方（書いているあいだビット 7 は反対、終わると値。途中の F0 は受け付けない） */
     int gbBusy;               /* 書き終わるまでの読み出し回数 */
     uint32_t gbBusyAddr; uint8_t gbBusyVal;           /* 1：書いても中身が変わらない（壊れたチップ） */          /* セクター（64 KB）ごとの保護（ビット n = セクター n） */

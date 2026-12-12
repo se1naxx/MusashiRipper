@@ -496,6 +496,19 @@ static void t_gbmem_w1(void) {
     gbmem_fresh(); fk.gbMaker = 0x01;
     CHECK(mrp1c_write_flash(&C, 0x60000, data, 0x80, &wr, &bad, 0) == MRP1_E_UNSUPPORTED && fk.gbTriggers == 0, "W1：メーカーが C2 でなければ書かない");
     CHECK(memcmp(img, fk.rom, 0x100000) == 0 && fk.gbFlashMode == 0 && !fk.gbMbcOff && !fk.gbMmcOn, "W1：断ったときは何も書かず、元どおり");
+    /* 遅いチップ：書き終わりの知らせのあと、中身が入るのが遅い（2026-12-12 実機の止まり方）。待ち直して成功にする */
+    gbmem_fresh(); fk.gbLateReads = 8500;
+    rc = mrp1c_write_flash(&C, 0x64000, data + 0x4000, 0x80, &wr, &bad, 0);
+    CHECK(rc == 0 && wr == 0x80 && memcmp(fk.rom + 0x64000, data + 0x4000, 0x80) == 0 && C.flash.late == 1, "遅いチップ：待ち直して照合が合えば成功（%d、待ち直し %u）", rc, C.flash.late);
+    fk.gbLateReads = 0;
+    /* 止まったときの手がかり：4 ページの 3 枚目で止まる → 合ったのは 2 枚、止まった番地と頭 8 バイトが分かる */
+    gbmem_fresh(); fk.gbFailFrom = 2;
+    rc = mrp1c_write_flash(&C, 0x60000, data, 0x8000, &wr, &bad, 0);
+    CHECK(rc == MRP1_E_VERIFY && wr == 0x100 && C.flash.failAddr == 0x60100 && C.flash.head[0] == 0xFF, "止まったページ（0x%05X）と、合った大きさ（%u）が分かる", C.flash.failAddr, wr);
+    CHECK(memcmp(fk.rom + 0x60000, data, 0x100) == 0 && fk.rom[0x60100] == 0xFF, "止まったページより前は書けていて、止まったページは FF のまま");
+    fk.gbFailFrom = 0; connect_gb();   /* 止まったあとは ABORT で電源が切れている（ダンパーは毎回 SELECT からやり直す） */
+    rc = mrp1c_write_flash(&C, 0x60000, data, 0x8000, &wr, &bad, 0);
+    CHECK(rc == 0 && memcmp(fk.rom + 0x60000, data, 0x8000) == 0, "止まったあと、もう一度「全部」：書いたページは飛ばして続きから書ける（%d）", rc);
     /* GB メモリ以外には書かない */
     fk_make_rom(FK_MBC5, 0x19, 0x04, 0x00, "SOME GAME"); connect_gb();
     CHECK(mrp1c_write_flash(&C, 0x60000, data, 0x80, &wr, &bad, 0) == MRP1_E_UNSUPPORTED, "W1：GB メモリ以外には書かない");

@@ -145,6 +145,8 @@ uint8_t hal_gb_read(uint16_t a) {
     if (!fk.present) return 0xFF;
     if (a >= 0x8000) { fk.csMisuse++; return 0xFF; }
     if (fk.kind == FK_MMM01) return fk.rom[mm_rom_bank(a >= 0x4000) * 0x4000 + (a & 0x3FFF)];
+    if (fk.kind == FK_GBMEM && fk.gbPending && --fk.gbPending == 0)   /* 遅いチップ：やっと中身が入る */
+        for (int i = 0; i < 128; i++) fk.rom[fk.gbPendingBase + i] &= fk.gbPendingBuf[i];
     if (fk.kind == FK_GBMEM && fk.gbFlashMode == 1) {   /* ID を読む：下 2 ビットで メーカー・品番・保護 */
         uint32_t fa = a < 0x4000 ? a : ((fk.bank1 & 0x3F) * 0x4000u + (a - 0x4000u));
         switch (fa & 3) { case 0: return fk.gbMaker; case 1: return fk.gbDevice; case 2: return (fk.gbProt >> (fa >> 16)) & 1; default: return 0; }
@@ -233,8 +235,10 @@ void hal_gb_write(uint16_t a, uint8_t v) {
                     fk.gbTriggers++;
                     if (base < 0x60000) fk.gbProgLow++;
                     if ((fk.gbProt >> (base >> 16)) & 1) fk.gbProtHit++;
-                    else if (!fk.gbProgFail) {
-                        for (int i = 0; i < 128; i++) { if (fk.rom[base + i] != 0xFF) fk.gbProgOverwrite++; fk.rom[base + i] &= fk.gbBuf[i]; }
+                    else if (!fk.gbProgFail && !(fk.gbFailFrom && fk.gbTriggers > fk.gbFailFrom)) {
+                        for (int i = 0; i < 128; i++) if (fk.rom[base + i] != 0xFF) fk.gbProgOverwrite++;
+                        if (fk.gbLateReads) { fk.gbPending = fk.gbLateReads; fk.gbPendingBase = base; memcpy(fk.gbPendingBuf, fk.gbBuf, 128); }
+                        else for (int i = 0; i < 128; i++) fk.rom[base + i] &= fk.gbBuf[i];
                         fk.gbProgPages++;
                     }
                     fk.gbFlashMode = 4;    /* 終わった：読むとビット 7 が 1 */

@@ -60,6 +60,8 @@ typedef struct Mrp1Client {
     uint16_t respLen;
     Mrp1Info info;
     uint32_t resends;                 /* 送り直した回数（テストが見る） */
+    /* フラッシュに書いたときの様子（mrp1c_write_flash が埋める） */
+    struct { uint32_t failAddr; uint32_t late; uint8_t head[8]; uint8_t valid; } flash;
 } Mrp1Client;
 
 void mrp1c_init(Mrp1Client *c, const Mrp1Io *io);
