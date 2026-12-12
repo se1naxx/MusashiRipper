@@ -336,8 +336,29 @@ static uint8_t flashid_at(uint8_t bank, uint8_t *maker, uint8_t *dev) {
        メーカーが C2 に見えないときは、保護の値として返さず 0xEE（読めなかった）にする */
     return m == 0xC2 ? p : 0xEE;
 }
+/* 保護の読み比べ（読むだけ）：決まった場所ごとに ID 読みに入って +0〜+3 を読み、F0 で戻る。
+   5555 には A14 = 1 が要るので、命令は奇数のバンクで送る。場所は奇数のバンクの中か、バンク 0 の窓（0000〜3FFF）だけにしてあり、
+   ID 読みのあいだにバンクを切り替えない（切り替えの書き込みが命令に化けないように） */
+static uint8_t read_flashprobe(uint8_t *out) {
+    static const uint32_t at[MRP1_PROBE_COUNT] = MRP1_PROBE_ADDRS;
+    gbm_open(); gbm_cmd(0x04); gbm_cmd(0x10);
+    for (uint8_t n = 0; n < MRP1_PROBE_COUNT; n++) {
+        uint32_t fa = at[n];
+        uint8_t bank = fa < 0x4000 ? 1 : (uint8_t)(fa >> 14);
+        uint16_t cpu = fa < 0x4000 ? (uint16_t)fa : (uint16_t)(0x4000 + (fa & 0x3FFF));
+        gbm_cmd(0x11); W(0x2000, bank); gbm_cmd(0x10);
+        fw(0x5555, 0xAA); fw(0x2AAA, 0x55); fw(0x5555, 0x90);
+        for (uint8_t i = 0; i < 4; i++) out[n * 4 + i] = hal_gb_read((uint16_t)(cpu + i));
+        fw(0x0000, 0xF0);
+    }
+    gbm_cmd(0x11);
+    gbm_exit();
+    return MRP1_OK;
+}
+
 static uint8_t read_flashid(uint32_t addr, uint16_t len, uint8_t *out) {
     if (gb_cart.mapper != MRP1_GB_GBMEM) return MRP1_E_UNSUPPORTED;
+    if (addr == 1 && len == MRP1_FLASHPROBE_LEN) return read_flashprobe(out);
     if (addr != 0 || len != MRP1_FLASHID_LEN) return MRP1_E_RANGE;
     for (uint16_t i = 0; i < len; i++) out[i] = 0xFF;
     gbm_open(); gbm_cmd(0x04); gbm_cmd(0x10);

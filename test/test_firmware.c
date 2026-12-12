@@ -606,6 +606,26 @@ static void t_gbmem(void) {
         CHECK(mrp1c_read(&C, MRP1_SPACE_FLASHID, 0, MRP1_FLASHID_LEN, id, 0) == MRP1_E_VERIFY && fk.gbFlashBad == 0, "ID：Macronix でなければ止める");
         fk.gbMaker = 0xC2;
         CHECK(mrp1c_read(&C, MRP1_SPACE_FLASHID, 0, 4, id, 0) == MRP1_E_RANGE, "ID：長さは 18 バイトだけ");
+        /* 保護の読み比べ（読むだけ）：16 か所で +0〜+3 */
+        {
+            static const uint32_t at[MRP1_PROBE_COUNT] = MRP1_PROBE_ADDRS;
+            uint8_t pr[MRP1_FLASHPROBE_LEN]; uint8_t before[0x100000 / 64];
+            for (unsigned i = 0; i < sizeof before; i++) before[i] = fk.rom[i * 64];
+            fk.gbFlashBad = 0; fk.gbBadCmds = 0; fk.gbProt = 0x0001;   /* 前半 64 KB だけ保護 */
+            rc = mrp1c_read(&C, MRP1_SPACE_FLASHID, 1, MRP1_FLASHPROBE_LEN, pr, 0);
+            int good = rc == 0;
+            for (int n = 0; n < MRP1_PROBE_COUNT; n++) {
+                uint8_t want = (uint8_t)((0x0001 >> (at[n] >> 16)) & 1);
+                if (pr[n * 4] != 0xC2 || pr[n * 4 + 1] != 0x89 || pr[n * 4 + 2] != want) good = 0;
+            }
+            CHECK(good, "読み比べ：16 か所とも ID 読みに入り、保護の値を場所ごとに読み分ける（%d）", rc);
+            int same = 1; for (unsigned i = 0; i < sizeof before; i++) if (before[i] != fk.rom[i * 64]) same = 0;
+            CHECK(same && fk.gbFlashBad == 0 && fk.gbBadCmds == 0 && fk.gbTriggers == 0, "読み比べ：書く・消す・保護を変える命令は 0。中身は変わらない");
+            CHECK(fk.gbFlashMode == 0 && !fk.gbMbcOff && !fk.gbAll && !fk.gbMmcOn, "読み比べ：終わったら元どおり");
+            CHECK(mrp1c_read(&C, MRP1_SPACE_FLASHID, 1, 32, pr, 0) == MRP1_E_RANGE, "読み比べ：長さは 64 バイトだけ");
+            CHECK(mrp1c_read(&C, MRP1_SPACE_FLASHID, 2, MRP1_FLASHPROBE_LEN, pr, 0) == MRP1_E_RANGE, "読み比べ：番地は 1 だけ");
+            fk.gbProt = 0x0003;
+        }
     }
     /* ふつうの MBC5 の 128 KB のゲーム（タイトルが違う）には、隠し窓の命令を送らない */
     fk_make_rom(FK_MBC5, 0x19, 0x02, 0x00, "SOME GAME");
