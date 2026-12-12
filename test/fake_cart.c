@@ -71,7 +71,7 @@ void fk_make_rom(int kind, uint8_t type, uint8_t romCode, uint8_t ramCode, const
     if (kind == FK_TAMA5) { fk.ramSize = 0; for (int k = 0; k < 32; k++) fk.t5Ram[k] = (uint8_t)mix((uint32_t)k + 991); }
     if (kind == FK_MBC7) fk.ramSize = 0;
     if (kind == FK_GBMEM) {
-        fk.ramSize = 131072; fk.gbMaker = 0xC2;
+        fk.ramSize = 131072; fk.gbMaker = 0xC2; fk.gbProt = 0x0003;
         for (int k = 0; k < 256; k++) fk.gbMap[k] = (uint8_t)mix((uint32_t)k + 4242);
         fk.gbMap[0] = 0xA8; fk.gbMap[1] = 0; fk.gbMap[2] = 0; fk.gbMap[0x7F] = 0;
     }
@@ -145,7 +145,10 @@ uint8_t hal_gb_read(uint16_t a) {
     if (!fk.present) return 0xFF;
     if (a >= 0x8000) { fk.csMisuse++; return 0xFF; }
     if (fk.kind == FK_MMM01) return fk.rom[mm_rom_bank(a >= 0x4000) * 0x4000 + (a & 0x3FFF)];
-    if (fk.kind == FK_GBMEM && fk.gbFlashMode == 1) return a == 0 ? fk.gbMaker : (a == 1 ? 0x89 : 0x00);
+    if (fk.kind == FK_GBMEM && fk.gbFlashMode == 1) {   /* ID を読む：下 2 ビットで メーカー・品番・保護 */
+        uint32_t fa = a < 0x4000 ? a : ((fk.bank1 & 0x3F) * 0x4000u + (a - 0x4000u));
+        switch (fa & 3) { case 0: return fk.gbMaker; case 1: return 0x89; case 2: return (fk.gbProt >> (fa >> 16)) & 1; default: return 0; }
+    }
     if (fk.kind == FK_GBMEM && fk.gbFlashMode == 2) return fk.gbMap[a & 0xFF];
     if (fk.kind == FK_GBMEM && fk.gbMmcOn && a >= 0x0120 && a <= 0x013F) {
         static const uint8_t fixed[8] = { 0x21, 0, 0, 0, 0, 0x87, 0x78, 0x5A };
@@ -212,13 +215,13 @@ void hal_gb_write(uint16_t a, uint8_t v) {
             if (a >= 0x0120 && a <= 0x013F) return;   /* 窓への書き込み（ここでは命令の外として扱う） */
             uint32_t fa = a < 0x4000 ? a : ((fk.bank1 & 0x3F) * 0x4000u + (a - 0x4000u));
             if (v == 0xF0) { fk.gbFlashStep = 0; fk.gbFlashMode = 0; fk.gbHidden77 = 0; return; }
-            if (fk.gbFlashStep == 0 && fa == 0x5555 && v == 0xAA) { fk.gbFlashStep = 1; return; }
-            if (fk.gbFlashStep == 1 && fa == 0x2AAA && v == 0x55) { fk.gbFlashStep = 2; return; }
-            if (fk.gbFlashStep == 2 && fa == 0x5555) {
+            if (fk.gbFlashStep == 0 && (fa & 0x7FFF) == 0x5555 && v == 0xAA) { fk.gbFlashStep = 1; return; }
+            if (fk.gbFlashStep == 1 && (fa & 0x7FFF) == 0x2AAA && v == 0x55) { fk.gbFlashStep = 2; return; }
+            if (fk.gbFlashStep == 2 && (fa & 0x7FFF) == 0x5555) {
                 fk.gbFlashStep = 0;
                 if (v == 0x90) { fk.gbFlashMode = 1; return; }
                 if (v == 0x77) { fk.gb77++; if (++fk.gbHidden77 == 2) fk.gbFlashMode = 2; return; }
-                if (v == 0xA0 || v == 0x80) { fk.gbFlashBad++; return; }
+                fk.gbFlashBad++; return;      /* 90・77 以外（書く・消す・保護を変える…）はすべて数える */
             }
             fk.gbFlashStep = 0;            /* 順番が違えば読む状態に戻る */
             return;

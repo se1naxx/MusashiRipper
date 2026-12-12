@@ -437,6 +437,26 @@ static void t_gbmem(void) {
     CHECK(mrp1c_read(&C, MRP1_SPACE_MAP, 0, 256, buf, 0) == MRP1_E_VERIFY && fk.gb77 == 0, "ID が Macronix でなければ、地図の命令は送らない");
     fk.gbMaker = 0xC2;
     CHECK(mrp1c_read(&C, MRP1_SPACE_MAP, 0x80, 0x81, buf, 0) == MRP1_E_RANGE, "地図は 256 バイトまで");
+    /* フラッシュの ID とセクター保護（読むだけ） */
+    {
+        uint8_t id[MRP1_FLASHID_LEN];
+        fk.gbFlashBad = 0; fk.gbProt = 0x0003;
+        rc = mrp1c_read(&C, MRP1_SPACE_FLASHID, 0, MRP1_FLASHID_LEN, id, 0);
+        CHECK(rc == 0 && id[0] == 0xC2 && id[1] == 0x89, "ID：メーカー C2・品番（%d）", rc);
+        int ok = 1; for (int n = 0; n < 16; n++) if (id[2 + n] != (n < 2 ? 1 : 0)) ok = 0;
+        CHECK(ok, "ID：ブロック 0 の 2 セクターだけ保護（前半・後半）");
+        CHECK(fk.gbFlashBad == 0 && fk.gbBadCmds == 0, "ID：書く・消す・保護を変える命令は 0");
+        CHECK(fk.gbFlashMode == 0 && !fk.gbMbcOff && !fk.gbAll && !fk.gbMmcOn, "ID：終わったら元どおり");
+        fk.gbProt = 0x0400;   /* ブロック 5 の前半だけ */
+        CHECK(mrp1c_read(&C, MRP1_SPACE_FLASHID, 0, MRP1_FLASHID_LEN, id, 0) == 0 && id[2] == 0 && id[3] == 0 && id[12] == 1 && id[13] == 0, "ID：保護の場所をブロックごとに読み分ける");
+        fk.gbProt = 0x0003;
+        rc = mrp1c_read(&C, MRP1_SPACE_ROM, 0, 0x8000, buf, 0);
+        CHECK(rc == 0 && memcmp(buf, fk.rom, 0x8000) == 0, "ID のあとも ROM がふつうに読める");
+        fk.gbMaker = 0x01;
+        CHECK(mrp1c_read(&C, MRP1_SPACE_FLASHID, 0, MRP1_FLASHID_LEN, id, 0) == MRP1_E_VERIFY && fk.gbFlashBad == 0, "ID：Macronix でなければ止める");
+        fk.gbMaker = 0xC2;
+        CHECK(mrp1c_read(&C, MRP1_SPACE_FLASHID, 0, 4, id, 0) == MRP1_E_RANGE, "ID：長さは 18 バイトだけ");
+    }
     /* ふつうの MBC5 の 128 KB のゲーム（タイトルが違う）には、隠し窓の命令を送らない */
     fk_make_rom(FK_MBC5, 0x19, 0x02, 0x00, "SOME GAME");
     connect_gb();
