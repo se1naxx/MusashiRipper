@@ -326,11 +326,14 @@ static uint8_t read_map(uint32_t addr, uint16_t len, uint8_t *out) {
 static uint8_t flashid_at(uint8_t bank, uint8_t *maker, uint8_t *dev) {
     gbm_cmd(0x11); W(0x2000, bank); gbm_cmd(0x10);
     fw(0x5555, 0xAA); fw(0x2AAA, 0x55); fw(0x5555, 0x90);
-    if (maker) *maker = hal_gb_read(0x4000);
+    uint8_t m = hal_gb_read(0x4000);
+    if (maker) *maker = m;
     if (dev) *dev = hal_gb_read(0x4001);
     uint8_t p = hal_gb_read(0x4002);
     fw(0x0000, 0xF0);
-    return p;
+    /* そのバンクで ID 読みに入れなかったら、4002 はふつうのデータ（たまたま 00・01 のこともある）。
+       メーカーが C2 に見えないときは、保護の値として返さず 0xEE（読めなかった）にする */
+    return m == 0xC2 ? p : 0xEE;
 }
 static uint8_t read_flashid(uint32_t addr, uint16_t len, uint8_t *out) {
     if (gb_cart.mapper != MRP1_GB_GBMEM) return MRP1_E_UNSUPPORTED;

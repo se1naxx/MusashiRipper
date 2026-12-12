@@ -449,7 +449,10 @@ static void t_gbmem(void) {
         CHECK(fk.gbFlashMode == 0 && !fk.gbMbcOff && !fk.gbAll && !fk.gbMmcOn, "ID：終わったら元どおり");
         fk.gbProt = 0x0400;   /* ブロック 5 の前半だけ */
         CHECK(mrp1c_read(&C, MRP1_SPACE_FLASHID, 0, MRP1_FLASHID_LEN, id, 0) == 0 && id[2] == 0 && id[3] == 0 && id[12] == 1 && id[13] == 0, "ID：保護の場所をブロックごとに読み分ける");
-        fk.gbProt = 0x0003;
+        fk.gbProt = 0x0003; fk.gbIdA14Only = 1;   /* 上の番地ビットを無視しないチップ */
+        memset(fk.rom + 0x24000, 0x01, 4);             /* ブロック 1 前半の 4000〜4003 がたまたま 01 */
+        CHECK(mrp1c_read(&C, MRP1_SPACE_FLASHID, 0, MRP1_FLASHID_LEN, id, 0) == 0 && id[2] == 1 && id[4] == 0xEE && id[17] == 0xEE, "ID：ID 読みに入れないブロックは EE（ふつうのデータを保護と読まない）");
+        fk.gbIdA14Only = 0;
         rc = mrp1c_read(&C, MRP1_SPACE_ROM, 0, 0x8000, buf, 0);
         CHECK(rc == 0 && memcmp(buf, fk.rom, 0x8000) == 0, "ID のあとも ROM がふつうに読める");
         fk.gbMaker = 0x01;

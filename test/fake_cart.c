@@ -215,6 +215,7 @@ void hal_gb_write(uint16_t a, uint8_t v) {
             if (a >= 0x0120 && a <= 0x013F) return;   /* 窓への書き込み（ここでは命令の外として扱う） */
             uint32_t fa = a < 0x4000 ? a : ((fk.bank1 & 0x3F) * 0x4000u + (a - 0x4000u));
             if (v == 0xF0) { fk.gbFlashStep = 0; fk.gbFlashMode = 0; fk.gbHidden77 = 0; return; }
+            if (fk.gbIdA14Only && fa > 0x7FFF) { fk.gbFlashStep = 0; return; }   /* 上のビットも見るチップ：命令にならない */
             if (fk.gbFlashStep == 0 && (fa & 0x7FFF) == 0x5555 && v == 0xAA) { fk.gbFlashStep = 1; return; }
             if (fk.gbFlashStep == 1 && (fa & 0x7FFF) == 0x2AAA && v == 0x55) { fk.gbFlashStep = 2; return; }
             if (fk.gbFlashStep == 2 && (fa & 0x7FFF) == 0x5555) {
