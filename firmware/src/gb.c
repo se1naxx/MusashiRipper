@@ -19,6 +19,7 @@ static struct {
     uint8_t  active;
     uint32_t next, total;
     uint16_t mism;
+    uint8_t  flash;      /* 1：GB メモリのフラッシュに書いている（W1） */
 } ws;
 #ifndef MR_CHIBI
 static uint8_t ee_buf[256];   /* MBC7 の EEPROM（COMMIT までためる） */
@@ -335,8 +336,29 @@ static uint8_t flashid_at(uint8_t bank, uint8_t *maker, uint8_t *dev) {
        メーカーが C2 に見えないときは、保護の値として返さず 0xEE（読めなかった）にする */
     return m == 0xC2 ? p : 0xEE;
 }
+/* 保護の読み比べ（読むだけ）：決まった場所ごとに ID 読みに入って +0〜+3 を読み、F0 で戻る。
+   5555 には A14 = 1 が要るので、命令は奇数のバンクで送る。場所は奇数のバンクの中か、バンク 0 の窓（0000〜3FFF）だけにしてあり、
+   ID 読みのあいだにバンクを切り替えない（切り替えの書き込みが命令に化けないように） */
+static uint8_t read_flashprobe(uint8_t *out) {
+    static const uint32_t at[MRP1_PROBE_COUNT] = MRP1_PROBE_ADDRS;
+    gbm_open(); gbm_cmd(0x04); gbm_cmd(0x10);
+    for (uint8_t n = 0; n < MRP1_PROBE_COUNT; n++) {
+        uint32_t fa = at[n];
+        uint8_t bank = fa < 0x4000 ? 1 : (uint8_t)(fa >> 14);
+        uint16_t cpu = fa < 0x4000 ? (uint16_t)fa : (uint16_t)(0x4000 + (fa & 0x3FFF));
+        gbm_cmd(0x11); W(0x2000, bank); gbm_cmd(0x10);
+        fw(0x5555, 0xAA); fw(0x2AAA, 0x55); fw(0x5555, 0x90);
+        for (uint8_t i = 0; i < 4; i++) out[n * 4 + i] = hal_gb_read((uint16_t)(cpu + i));
+        fw(0x0000, 0xF0);
+    }
+    gbm_cmd(0x11);
+    gbm_exit();
+    return MRP1_OK;
+}
+
 static uint8_t read_flashid(uint32_t addr, uint16_t len, uint8_t *out) {
     if (gb_cart.mapper != MRP1_GB_GBMEM) return MRP1_E_UNSUPPORTED;
+    if (addr == 1 && len == MRP1_FLASHPROBE_LEN) return read_flashprobe(out);
     if (addr != 0 || len != MRP1_FLASHID_LEN) return MRP1_E_RANGE;
     for (uint16_t i = 0; i < len; i++) out[i] = 0xFF;
     gbm_open(); gbm_cmd(0x04); gbm_cmd(0x10);
@@ -596,17 +618,132 @@ uint8_t gb_read(uint8_t space, uint32_t addr, uint16_t len, uint8_t *out) {
     return MRP1_OK;
 }
 
+/* ---- GB メモリ：フラッシュの空きブロックに書く（W1） ----
+   リコの承認の範囲（2026-12-12）：本体だけ、空きブロック 3〜7 だけ。地図・ディレクトリ・ブロック 0 には書かない。
+   書き方は iceboy の資料の仮説（実機で確かめる前の仮説としてのみ使う）：
+     AA・55・A0 のあと、最大 128 バイトをチップのバッファに入れ（位置は A0〜A6）、最後の位置にもう一度書くと書き始める。
+     最後のバイトによっては、合図の位置を変える。
+     書いているあいだはビット 7 が 0、終わると 1。終わったら F0 を 2 回。
+   守り（ファームが自分で守る。パソコン側の間違いでも破らない）：
+   - 番地はブロック 3（0x60000）以上だけ。128 バイト単位
+   - 書く前にその 128 バイトを読み、もう同じ中身なら書かずに済ませ、全部 FF でもなければ書かない（消す命令は入れていない）
+   - 書き込み保護を外す命令（窓の 0A・02）は送らない。消す（80）・保護を変える（60）・地図（77）の命令も送らない
+   - 書いたらすぐ読み戻して比べる。違ったら、その場で止める（残りは書かない）
+   命令の番地：5555 には A14 = 1 が要る（A14 はバンクの最下位ビット）。だから命令は奇数のバンクで送り、
+   書く場所が偶数のバンクなら、命令のあとにバンクを切り替える（窓への書き込みは、あとからデータで上書きされる位置にしか入らない仮説）。 */
+static GbFlashDiag fd;
+const GbFlashDiag *gb_flash_diag(void) { return &fd; }
+static void gbm_bank(uint8_t b) { gbm_cmd(0x11); W(0x2000, b); gbm_cmd(0x10); }
+static uint8_t flash_page(uint32_t fa, const uint8_t *d, uint16_t *bad) {
+    uint8_t bank = (uint8_t)(fa >> 14);
+    uint16_t cpu = (uint16_t)(0x4000 + (fa & 0x3FFF));
+    *bad = 0;
+    gbm_bank(bank);
+    uint8_t blank = 1, same = 1;
+    for (uint8_t i = 0; i < MRP1_FLASH_PAGE; i++) {
+        uint8_t v = hal_gb_read((uint16_t)(cpu + i));
+        if (v != 0xFF) blank = 0;
+        if (v != d[i]) same = 0;
+    }
+    if (same) return MRP1_OK;              /* もう同じ中身（試し書きのあと・途中で止まったあと）：書かずに済ませる */
+    if (!blank) return MRP1_E_RANGE;       /* 空きでも同じでもない：書かない */
+    if (!(bank & 1)) gbm_bank((uint8_t)(bank | 1));
+    fw(0x5555, 0xAA); fw(0x2AAA, 0x55); fw(0x5555, 0xA0);
+    if (!(bank & 1)) gbm_bank(bank);
+    /* 書き始めの合図の位置 k：ふつうは最後（7F）。最後のバイトによっては、合図の位置を変える */
+    int16_t k = MRP1_FLASH_PAGE - 1;
+    while (k >= 0 && d[k] == 0xF0) k--;
+    if (k < 0) { *bad = MRP1_FLASH_PAGE; fd.failAddr = fa; return MRP1_E_UNSUPPORTED; }   /* 合図が出せない */
+    for (uint8_t i = 0; i < MRP1_FLASH_PAGE; i++) if (i != k) fw((uint16_t)(cpu + i), d[i]);
+    fw((uint16_t)(cpu + k), d[k]);
+    fw((uint16_t)(cpu + k), d[k]);   /* 同じ位置にもう一度：書き始める */
+    /* 書き終わりの待ち方：チップがどちらの答え方でも待てるようにする（ミューズの指摘）
+       ・仮説（iceboy）：状態を返す。書いているあいだビット 7 = 0、終わると 1。F0 で読む状態に戻る
+       ・標準品：データの見張り。書いているあいだビット 7 = 書いた値の反対、終わると書いた値そのもの
+       読めた値が書いた値と同じなら終わり。ビット 7 が 1 なら F0 を送ってもう一度読み、書いた値なら終わり
+       （標準品は書いている途中の F0 を受け付けない）。最後は、待ちきれたかどうかではなく、読み戻しの照合だけで決める */
+    uint8_t last = d[k];
+    uint16_t lc = (uint16_t)(cpu + k);
+    for (uint16_t t = 0; t < 4000; t++) {                                 /* 最大 200 ms */
+        uint8_t v = hal_gb_read(lc);
+        if (v == last) break;
+        if (v & 0x80) { fw(0x0000, 0xF0); if (hal_gb_read(lc) == last) break; }
+        hal_delay_us(50);
+    }
+    fw(0x0000, 0xF0); fw(0x0000, 0xF0);
+    for (uint8_t i = 0; i < MRP1_FLASH_PAGE; i++)
+        if (hal_gb_read((uint16_t)(cpu + i)) != d[i]) (*bad)++;
+    /* 読み戻しが合わなくても、すぐには決めない（2026-12-12 実機：止めたページに、あとで正しい中身が入っていた）。
+       チップがまだ書いている途中かもしれないので、1 ms ずつ最大 100 回、F0 を送って読み直す。読むだけ。合えば成功 */
+    for (uint8_t t = 0; *bad && t < 100; t++) {
+        hal_delay_us(1000);
+        fw(0x0000, 0xF0); fw(0x0000, 0xF0);
+        uint16_t b = 0;
+        for (uint8_t i = 0; i < MRP1_FLASH_PAGE; i++) if (hal_gb_read((uint16_t)(cpu + i)) != d[i]) b++;
+        if (!b) fd.late++;
+        *bad = b;
+    }
+    if (*bad) { fd.failAddr = fa; for (uint8_t i = 0; i < 8; i++) fd.head[i] = hal_gb_read((uint16_t)(cpu + i)); }
+    return *bad ? MRP1_E_VERIFY : MRP1_OK;
+}
+
+uint8_t gb_begin_flash(uint32_t start, uint32_t len) {
+    uint8_t rc = need_cart(); if (rc) return rc;
+    ws.active = 0;
+    if (gb_cart.mapper != MRP1_GB_GBMEM) return MRP1_E_UNSUPPORTED;
+#ifdef MR_CHIBI
+    return MRP1_E_UNSUPPORTED;   /* チビは 1 回に 64 バイトしか受け取れず、128 バイトのページを 1 度に書けない */
+#endif
+    if (len == 0 || (start % MRP1_FLASH_PAGE) || (len % MRP1_FLASH_PAGE)) return MRP1_E_RANGE;
+    if (start < MRP1_FLASH_MIN || start >= MRP1_FLASH_END || len > MRP1_FLASH_END - start) return MRP1_E_RANGE;
+    ws.active = 1; ws.flash = 1; ws.next = start; ws.total = start + len; ws.mism = 0;
+    return MRP1_OK;
+}
+
+static uint8_t write_flash(uint32_t addr, const uint8_t *data, uint16_t len, uint16_t *mismatch) {
+    if (!ws.active || !ws.flash) return MRP1_E_ORDER;
+    fd.failAddr = 0xFFFFFFFFu; fd.ok = 0; fd.late = 0;
+    for (uint8_t i = 0; i < 8; i++) fd.head[i] = 0;
+    if (addr != ws.next || (len % MRP1_FLASH_PAGE) || len > ws.total - addr) { ws.active = 0; return MRP1_E_ORDER; }
+    /* 書いてよいカートだと、積極的に分かったときだけ書く（見分けがつかなければ書かない側に倒す）：
+       ヘッダーで GB メモリと見分けたうえで、①隠し窓を開けると窓のしるし（0120 = 21、0125〜0127 = 87 78 5A）が見え、
+       ②フラッシュの ID がメーカー C2・品番 89（2026-12-12 に実機で読んだ値）であること */
+    gbm_open();
+    uint8_t rc = MRP1_OK;
+    if (hal_gb_read(0x0120) != 0x21 || hal_gb_read(0x0125) != 0x87 || hal_gb_read(0x0126) != 0x78 || hal_gb_read(0x0127) != 0x5A)
+        rc = MRP1_E_UNSUPPORTED;
+    gbm_cmd(0x04); gbm_cmd(0x10);
+    if (rc == MRP1_OK) {
+        uint8_t mk = 0, dv = 0;
+        (void)flashid_at((uint8_t)((addr >> 14) | 1), &mk, &dv);
+        if (mk != 0xC2 || dv != 0x89) rc = MRP1_E_UNSUPPORTED;
+    }
+    uint16_t bad = 0;
+    for (uint16_t o = 0; o < len && rc == MRP1_OK; o = (uint16_t)(o + MRP1_FLASH_PAGE)) {
+        rc = flash_page(addr + o, data + o, &bad);
+        if (rc == MRP1_OK) fd.ok++;
+        else if (rc == MRP1_E_RANGE) fd.failAddr = addr + o;   /* 空きでも同じでもなかったページ */
+    }
+    gbm_cmd(0x11);
+    gbm_exit();
+    *mismatch = bad;
+    if (rc != MRP1_OK) { ws.active = 0; return rc; }   /* 違ったら・空きでなかったら、その場で止める */
+    ws.next += len;
+    return MRP1_OK;
+}
+
 uint8_t gb_begin(uint8_t space, uint8_t mode, uint32_t total) {
     uint8_t rc = need_cart(); if (rc) return rc;
     if (mode == MRP1_MODE_READ) return MRP1_OK;   /* 読むのに準備は要らない */
     if (mode != MRP1_MODE_WRITE) return MRP1_E_FORMAT;
+    if (space == MRP1_SPACE_FLASH) return MRP1_E_FORMAT;       /* フラッシュは 10 バイトの BEGIN（gb_begin_flash）で */
     if (space != MRP1_SPACE_SAVE) return MRP1_E_UNSUPPORTED;   /* ROM と時計は書かない（時計は第 3 段） */
     if (gb_cart.saveSize == 0) return MRP1_E_UNSUPPORTED;
     if (gb_cart.mapper == MRP1_GB_TAMA5 || gb_cart.mapper == MRP1_GB_HUC1
         || gb_cart.mapper == MRP1_GB_MMM01 || gb_cart.mapper == MRP1_GB_GBMEM)
         return MRP1_E_UNSUPPORTED;   /* たまごっち・HuC1・MMM01・GB メモリのセーブは、まだ書かない */
     if (total != gb_cart.saveSize) return MRP1_E_RANGE;
-    ws.active = 1; ws.next = 0; ws.total = total; ws.mism = 0;
+    ws.active = 1; ws.flash = 0; ws.next = 0; ws.total = total; ws.mism = 0;
 #ifndef MR_CHIBI
     if (gb_cart.mapper == MRP1_GB_MBC7) { for (uint16_t i = 0; i < 256; i++) ee_buf[i] = 0xFF; }
     else sram_open();
@@ -626,8 +763,9 @@ uint8_t gb_begin(uint8_t space, uint8_t mode, uint32_t total) {
 
 uint8_t gb_write(uint8_t space, uint32_t addr, const uint8_t *data, uint16_t len, uint16_t *mismatch) {
     *mismatch = 0;
+    if (space == MRP1_SPACE_FLASH) return write_flash(addr, data, len, mismatch);
     if (space != MRP1_SPACE_SAVE) return MRP1_E_UNSUPPORTED;
-    if (!ws.active) return MRP1_E_ORDER;
+    if (!ws.active || ws.flash) return MRP1_E_ORDER;
     if (addr != ws.next) return MRP1_E_ORDER;
     if (len > ws.total - addr) return MRP1_E_RANGE;
     uint16_t bad = 0;
@@ -667,6 +805,7 @@ uint8_t gb_commit(uint16_t *mismatch) {
     *mismatch = 0;
     if (!ws.active) return MRP1_E_ORDER;
     if (ws.next != ws.total) { gb_abort(); return MRP1_E_ORDER; }
+    if (ws.flash) { ws.active = 0; ws.flash = 0; return MRP1_OK; }   /* ページごとに読み戻して比べ済み */
     uint16_t bad = ws.mism;
 #ifdef MR_CHIBI
     if (gb_cart.mapper == MRP1_GB_MBC7) {
@@ -698,7 +837,7 @@ uint8_t gb_commit(uint16_t *mismatch) {
 }
 
 void gb_abort(void) {
-    ws.active = 0;
+    ws.active = 0; ws.flash = 0;
     /* 見分けた結果、まだ対応していないカート（MBC6・カメラなど）と TAMA5 には何も書かない */
     if (gb_cart.valid && (gb_cart.mapper == MRP1_GB_UNSUPPORTED || gb_cart.mapper == MRP1_GB_TAMA5)) { hal_gb_idle(); return; }
     uint8_t m = gb_cart.valid ? gb_cart.mapper : MRP1_GB_UNSUPPORTED;

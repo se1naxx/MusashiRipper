@@ -406,6 +406,153 @@ static void t_header_diag(void) {
 }
 
 /* GB メモリ（G-MMC1）：メニューのヘッダーで見分け、隠し窓で全部を見せて 1 MB とセーブ 128 KB を読む */
+
+/* GB メモリ：空きブロックに本体を書く（W1）。ファームが自分で守ることを確かめる */
+static void gbmem_fresh(void) {
+    fk_make_rom(FK_GBMEM, 0x19, 0x05, 0x00, "NP M-MENU  MENU");
+    memset(fk.rom + 0x60000, 0xFF, 0xA0000);   /* ブロック 3〜7 は空き */
+    fk.gbTrigAny = 1;                          /* 今の仮説：同じ位置への 2 回目で書き始める（7F だけのチップは別に試す） */
+    connect_gb();
+}
+static void t_gbmem_w1(void) {
+    Mrp1GbInfo gi; uint32_t wr = 0, bad = 0; int rc;
+    static uint8_t img[0x100000], data[0x8000];
+    for (int i = 0; i < 0x8000; i++) data[i] = (uint8_t)(i * 7 + (i >> 8) + 1);
+    data[5] = 0xFF; data[0x7F] = 0x00;
+
+    gbmem_fresh(); mrp1c_gb_info(&C, &gi);
+    memcpy(img, fk.rom, 0x100000);
+#ifdef MR_CHIBI
+    rc = mrp1c_write_flash(&C, 0x60000, data, 0x8000, &wr, &bad, 0);
+    CHECK(rc == MRP1_E_UNSUPPORTED && fk.gbTriggers == 0 && memcmp(img, fk.rom, 0x100000) == 0, "W1：チビは断る（%d）", rc);
+    return;
+#endif
+    rc = mrp1c_write_flash(&C, 0x60000, data, 0x8000, &wr, &bad, 0);
+    CHECK(rc == 0 && wr == 0x8000 && bad == 0, "W1：32 KB をブロック 3 に書く（%d、%u、%u）", rc, wr, bad);
+    CHECK(memcmp(fk.rom + 0x60000, data, 0x8000) == 0, "W1：書いた中身が合う（偶数のバンクも）");
+    CHECK(memcmp(fk.rom, img, 0x60000) == 0 && memcmp(fk.rom + 0x68000, img + 0x68000, 0x98000) == 0, "W1：ほかの場所は 1 バイトも変わらない");
+    CHECK(fk.gbProgPages == 256 && fk.gbTriggers == 256, "W1：128 バイト × 256 回（%u）", fk.gbProgPages);
+    CHECK(fk.gbProgLow == 0 && fk.gbProtHit == 0 && fk.gbProgOverwrite == 0, "W1：ブロック 3 より前・保護・FF でないところには書かない");
+    CHECK(fk.gbBadCmds == 0, "W1：書き込み保護を外す命令（0A・02）は送らない");
+    CHECK(fk.gbFlashBad == 0 && fk.gb77 == 0, "W1：消す・保護を変える・地図の命令は送らない");
+    CHECK(fk.gbFlashMode == 0 && !fk.gbMbcOff && !fk.gbAll && !fk.gbMmcOn, "W1：終わったら元どおり");
+    rc = mrp1c_read(&C, MRP1_SPACE_ROM, 0, 0x8000, buf, 0);
+    CHECK(rc == 0 && memcmp(buf, fk.rom, 0x8000) == 0, "W1：そのあとも ROM がふつうに読める");
+
+    /* 書き終わりの待ち方：最後のバイトのビット 7 が 0 でも、1 でも、どちらの答え方でも成功する */
+    for (int mode = 0; mode < 2; mode++) for (int last = 0; last < 2; last++) {
+        uint8_t pg[128]; for (int i = 0; i < 128; i++) pg[i] = (uint8_t)(i + 3);
+        pg[127] = last ? 0xC5 : 0x45;
+        gbmem_fresh(); fk.gbDataPoll = mode;
+        rc = mrp1c_write_flash(&C, 0x64000, pg, 0x80, &wr, &bad, 0);
+        CHECK(rc == 0 && memcmp(fk.rom + 0x64000, pg, 128) == 0, "W1：書き終わりを待てる（%s、最後のビット 7 = %d）", mode ? "標準品" : "仮説", last);
+        fk.gbDataPoll = 0;
+    }
+    gbmem_fresh(); mrp1c_write_flash(&C, 0x60000, data, 0x8000, &wr, &bad, 0);
+    /* もう一度同じ場所・同じ中身：書かずに成功（命令も送らない） */
+    uint32_t pages = fk.gbProgPages, trig = fk.gbTriggers;
+    memcpy(img, fk.rom, 0x100000);
+    rc = mrp1c_write_flash(&C, 0x60000, data, 0x8000, &wr, &bad, 0);
+    CHECK(rc == 0 && wr == 0x8000 && fk.gbTriggers == trig && memcmp(img, fk.rom, 0x100000) == 0, "W1：同じ中身なら書かずに済ませる（%d）", rc);
+    /* 同じ場所・違う中身：FF でも同じでもないので書かない */
+    uint8_t other[0x80]; memset(other, 0x5A, sizeof other);
+    rc = mrp1c_write_flash(&C, 0x60000, other, 0x80, &wr, &bad, 0);
+    CHECK(rc == MRP1_E_RANGE && wr == 0 && fk.gbProgPages == pages && memcmp(img, fk.rom, 0x100000) == 0, "W1：空きでも同じでもないところには書かない（%d）", rc);
+    /* 試し書き 1・2 のあとに全部：書いてあるページは飛ばし、残りだけ書く */
+    gbmem_fresh();
+    CHECK(mrp1c_write_flash(&C, 0x64000, data + 0x4000, 0x80, &wr, &bad, 0) == 0, "試し書き 1（奇数のバンク）");
+    CHECK(mrp1c_write_flash(&C, 0x60000, data, 0x80, &wr, &bad, 0) == 0, "試し書き 2（偶数のバンク）");
+    rc = mrp1c_write_flash(&C, 0x60000, data, 0x8000, &wr, &bad, 0);
+    CHECK(rc == 0 && memcmp(fk.rom + 0x60000, data, 0x8000) == 0 && fk.gbTriggers == 256 && fk.gbProgOverwrite == 0, "試し書きのあと全部：残り 254 ページだけ書く（%d、%u）", rc, fk.gbTriggers);
+
+    /* W1a：奇数のバンクに 128 バイトだけ（バンクを切り替えない道） */
+    gbmem_fresh(); memcpy(img, fk.rom, 0x100000);
+    rc = mrp1c_write_flash(&C, 0x64000, data + 0x4000, 0x80, &wr, &bad, 0);
+    CHECK(rc == 0 && fk.gbProgPages == 1 && memcmp(fk.rom + 0x64000, data + 0x4000, 0x80) == 0, "W1a：奇数のバンクに 128 バイト（%d）", rc);
+    memcpy(img + 0x64000, data + 0x4000, 0x80);
+    CHECK(memcmp(img, fk.rom, 0x100000) == 0, "W1a：その 128 バイトのほかは変わらない");
+
+    /* 範囲の外は、パソコン側が頼んでも断る */
+    gbmem_fresh(); memcpy(img, fk.rom, 0x100000);
+    CHECK(mrp1c_write_flash(&C, 0x40000, data, 0x80, &wr, &bad, 0) == MRP1_E_RANGE, "W1：ブロック 2 には書かない");
+    CHECK(mrp1c_write_flash(&C, 0x00000, data, 0x80, &wr, &bad, 0) == MRP1_E_RANGE, "W1：ブロック 0 には書かない");
+    CHECK(mrp1c_write_flash(&C, 0x5FF80, data, 0x100, &wr, &bad, 0) == MRP1_E_RANGE, "W1：ブロック 3 の手前にまたがるのも断る");
+    CHECK(mrp1c_write_flash(&C, 0x60001, data, 0x80, &wr, &bad, 0) == MRP1_E_RANGE, "W1：128 の倍数でない番地は断る");
+    CHECK(mrp1c_write_flash(&C, 0x60000, data, 100, &wr, &bad, 0) == MRP1_E_RANGE, "W1：128 の倍数でない長さは断る");
+    CHECK(mrp1c_write_flash(&C, 0xFFF80, data, 0x100, &wr, &bad, 0) == MRP1_E_RANGE, "W1：1 MB を超えるのは断る");
+    CHECK(fk.gbTriggers == 0 && memcmp(img, fk.rom, 0x100000) == 0, "W1：断ったときは何も書かない");
+
+    /* 書いても中身が変わらない（照合が合わない）：最初の 128 バイトで止める */
+    gbmem_fresh(); fk.gbProgFail = 1;
+    rc = mrp1c_write_flash(&C, 0x60000, data, 0x8000, &wr, &bad, 0);
+    CHECK(rc == MRP1_E_VERIFY && bad > 0 && wr == 0 && fk.gbTriggers == 1, "W1：照合が合わなければ、その場で止める（%d、%u、%u）", rc, bad, fk.gbTriggers);
+    CHECK(fk.gbFlashMode == 0 && !fk.gbMbcOff && !fk.gbAll && !fk.gbMmcOn, "W1：止めたあとも元どおり");
+    fk.gbProgFail = 0;
+
+    /* ヘッダーは GB メモリでも、窓のしるしや ID が違えば書かない（見分けがつかなければ書かない側） */
+    gbmem_fresh(); memcpy(img, fk.rom, 0x100000); fk.gbNoSig = 1;
+    CHECK(mrp1c_write_flash(&C, 0x60000, data, 0x80, &wr, &bad, 0) == MRP1_E_UNSUPPORTED && fk.gbTriggers == 0, "W1：窓のしるしが見えなければ書かない");
+    gbmem_fresh(); fk.gbDevice = 0x88;
+    CHECK(mrp1c_write_flash(&C, 0x60000, data, 0x80, &wr, &bad, 0) == MRP1_E_UNSUPPORTED && fk.gbTriggers == 0, "W1：品番が 89 でなければ書かない");
+    gbmem_fresh(); fk.gbMaker = 0x01;
+    CHECK(mrp1c_write_flash(&C, 0x60000, data, 0x80, &wr, &bad, 0) == MRP1_E_UNSUPPORTED && fk.gbTriggers == 0, "W1：メーカーが C2 でなければ書かない");
+    CHECK(memcmp(img, fk.rom, 0x100000) == 0 && fk.gbFlashMode == 0 && !fk.gbMbcOff && !fk.gbMmcOn, "W1：断ったときは何も書かず、元どおり");
+    /* 遅いチップ：書き終わりの知らせのあと、中身が入るのが遅い（2026-12-12 実機の止まり方）。待ち直して成功にする */
+    gbmem_fresh(); fk.gbLateReads = 8500;
+    rc = mrp1c_write_flash(&C, 0x64000, data + 0x4000, 0x80, &wr, &bad, 0);
+    CHECK(rc == 0 && wr == 0x80 && memcmp(fk.rom + 0x64000, data + 0x4000, 0x80) == 0 && C.flash.late == 1, "遅いチップ：待ち直して照合が合えば成功（%d、待ち直し %u）", rc, C.flash.late);
+    fk.gbLateReads = 0;
+    /* 止まったときの手がかり：4 ページの 3 枚目で止まる → 合ったのは 2 枚、止まった番地と頭 8 バイトが分かる */
+    gbmem_fresh(); fk.gbFailFrom = 2;
+    rc = mrp1c_write_flash(&C, 0x60000, data, 0x8000, &wr, &bad, 0);
+    CHECK(rc == MRP1_E_VERIFY && wr == 0x100 && C.flash.failAddr == 0x60100 && C.flash.head[0] == 0xFF, "止まったページ（0x%05X）と、合った大きさ（%u）が分かる", C.flash.failAddr, wr);
+    CHECK(memcmp(fk.rom + 0x60000, data, 0x100) == 0 && fk.rom[0x60100] == 0xFF, "止まったページより前は書けていて、止まったページは FF のまま");
+    fk.gbFailFrom = 0; connect_gb();   /* 止まったあとは ABORT で電源が切れている（ダンパーは毎回 SELECT からやり直す） */
+    rc = mrp1c_write_flash(&C, 0x60000, data, 0x8000, &wr, &bad, 0);
+    CHECK(rc == 0 && memcmp(fk.rom + 0x60000, data, 0x8000) == 0, "止まったあと、もう一度「全部」：書いたページは飛ばして続きから書ける（%d）", rc);
+    /* 最後のバイトによって合図の位置を変える */
+    {
+        static uint8_t f0[0x200];
+        for (int i = 0; i < 0x200; i++) f0[i] = (uint8_t)(i * 5 + 2);
+        f0[0x7F] = 0xF0;                                   /* 1 枚目：最後が F0 */
+        f0[0x80 + 0x7F] = 0xF0; f0[0x80 + 0x7E] = 0xF0;    /* 2 枚目：最後の 2 つが F0 */
+        f0[0x100 + 0x40] = 0xF0;                           /* 3 枚目：途中に F0（今までどおり） */
+        for (int any = 0; any < 2; any++) {
+            gbmem_fresh(); fk.gbTrigAny = any; memcpy(img, fk.rom, 0x100000);
+            rc = mrp1c_write_flash(&C, 0x60000, f0, 0x200, &wr, &bad, 0);
+            if (any) {
+                CHECK(rc == 0 && wr == 0x200 && memcmp(fk.rom + 0x60000, f0, 0x200) == 0 && fk.gbF0Abort == 0,
+                      "最後が F0 のページ：F0 でない位置で合図して書ける（%d、%u）", rc, wr);
+                memcpy(img + 0x60000, f0, 0x200);
+                CHECK(memcmp(img, fk.rom, 0x100000) == 0 && fk.gbProgOverwrite == 0, "最後が F0 のページ：ほかは 1 バイトも変わらない");
+            } else {
+                CHECK(rc == MRP1_E_VERIFY && wr == 0 && C.flash.failAddr == 0x60000 && fk.gbF0Abort == 0 && fk.gbTriggers == 0,
+                      "合図が 7F でなければならないチップなら：書き始まらず、その場で止まる（%d）", rc);
+                CHECK(memcmp(img, fk.rom, 0x100000) == 0, "そのときも何も変わらない（FF のまま）");
+                connect_gb();
+            }
+            CHECK(fk.gbFlashBad == 0 && fk.gbBadCmds == 0 && fk.gb77 == 0, "最後が F0 のページ：ほかの命令は送らない");
+            fk.gbTrigAny = 0;
+        }
+        /* ふつうのページ（最後が F0 でない）は、どちらのチップでも今までどおり */
+        static uint8_t nf0[0x400];
+        for (int i = 0; i < 0x400; i++) nf0[i] = (uint8_t)(i * 3 + 1);
+        for (int pg = 0; pg < 8; pg++) if (nf0[pg * 0x80 + 0x7F] == 0xF0) nf0[pg * 0x80 + 0x7F] = 0x0F;
+        gbmem_fresh(); fk.gbTrigAny = 0;
+        rc = mrp1c_write_flash(&C, 0x60000, nf0, 0x400, &wr, &bad, 0);
+        CHECK(rc == 0 && memcmp(fk.rom + 0x60000, nf0, 0x400) == 0 && fk.gbTriggers == 8, "ふつうのページは今までどおり 7F で合図（7F だけのチップでも書ける）（%d）", rc);
+        /* 全部 F0 のページ：合図が出せないので書かない */
+        static uint8_t allf0[0x80]; memset(allf0, 0xF0, sizeof allf0);
+        gbmem_fresh(); memcpy(img, fk.rom, 0x100000);
+        rc = mrp1c_write_flash(&C, 0x60000, allf0, 0x80, &wr, &bad, 0);
+        CHECK(rc == MRP1_E_UNSUPPORTED && fk.gbTriggers == 0 && memcmp(img, fk.rom, 0x100000) == 0, "全部 F0 のページは書かない（%d）", rc);
+        connect_gb();
+    }
+    /* GB メモリ以外には書かない */
+    fk_make_rom(FK_MBC5, 0x19, 0x04, 0x00, "SOME GAME"); connect_gb();
+    CHECK(mrp1c_write_flash(&C, 0x60000, data, 0x80, &wr, &bad, 0) == MRP1_E_UNSUPPORTED, "W1：GB メモリ以外には書かない");
+}
+
 static void t_gbmem(void) {
     fk_make_rom(FK_GBMEM, 0x19, 0x05, 0x00, "NP M-MENU  MENU");   /* フラッシュ 1 MB（ヘッダーはメニュー：128 KB） */
     connect_gb();
@@ -459,6 +606,26 @@ static void t_gbmem(void) {
         CHECK(mrp1c_read(&C, MRP1_SPACE_FLASHID, 0, MRP1_FLASHID_LEN, id, 0) == MRP1_E_VERIFY && fk.gbFlashBad == 0, "ID：Macronix でなければ止める");
         fk.gbMaker = 0xC2;
         CHECK(mrp1c_read(&C, MRP1_SPACE_FLASHID, 0, 4, id, 0) == MRP1_E_RANGE, "ID：長さは 18 バイトだけ");
+        /* 保護の読み比べ（読むだけ）：16 か所で +0〜+3 */
+        {
+            static const uint32_t at[MRP1_PROBE_COUNT] = MRP1_PROBE_ADDRS;
+            uint8_t pr[MRP1_FLASHPROBE_LEN]; uint8_t before[0x100000 / 64];
+            for (unsigned i = 0; i < sizeof before; i++) before[i] = fk.rom[i * 64];
+            fk.gbFlashBad = 0; fk.gbBadCmds = 0; fk.gbProt = 0x0001;   /* 前半 64 KB だけ保護 */
+            rc = mrp1c_read(&C, MRP1_SPACE_FLASHID, 1, MRP1_FLASHPROBE_LEN, pr, 0);
+            int good = rc == 0;
+            for (int n = 0; n < MRP1_PROBE_COUNT; n++) {
+                uint8_t want = (uint8_t)((0x0001 >> (at[n] >> 16)) & 1);
+                if (pr[n * 4] != 0xC2 || pr[n * 4 + 1] != 0x89 || pr[n * 4 + 2] != want) good = 0;
+            }
+            CHECK(good, "読み比べ：16 か所とも ID 読みに入り、保護の値を場所ごとに読み分ける（%d）", rc);
+            int same = 1; for (unsigned i = 0; i < sizeof before; i++) if (before[i] != fk.rom[i * 64]) same = 0;
+            CHECK(same && fk.gbFlashBad == 0 && fk.gbBadCmds == 0 && fk.gbTriggers == 0, "読み比べ：書く・消す・保護を変える命令は 0。中身は変わらない");
+            CHECK(fk.gbFlashMode == 0 && !fk.gbMbcOff && !fk.gbAll && !fk.gbMmcOn, "読み比べ：終わったら元どおり");
+            CHECK(mrp1c_read(&C, MRP1_SPACE_FLASHID, 1, 32, pr, 0) == MRP1_E_RANGE, "読み比べ：長さは 64 バイトだけ");
+            CHECK(mrp1c_read(&C, MRP1_SPACE_FLASHID, 2, MRP1_FLASHPROBE_LEN, pr, 0) == MRP1_E_RANGE, "読み比べ：番地は 1 だけ");
+            fk.gbProt = 0x0003;
+        }
     }
     /* ふつうの MBC5 の 128 KB のゲーム（タイトルが違う）には、隠し窓の命令を送らない */
     fk_make_rom(FK_MBC5, 0x19, 0x02, 0x00, "SOME GAME");
@@ -672,6 +839,7 @@ int main(void) {
     t_unsupported();
     t_header_diag();
     t_gbmem();
+    t_gbmem_w1();
     t_tama5();
     t_huc();
     t_huc3_save_write();

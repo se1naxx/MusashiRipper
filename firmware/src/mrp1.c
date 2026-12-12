@@ -118,11 +118,18 @@ static void handle(uint8_t seq, uint8_t cmd, const uint8_t *p, uint16_t n) {
         uint16_t bad = 0;
         st = gb_write(p[0], rd32(p + 1), p + 5, (uint16_t)(n - 5), &bad);
         wr16(o + 1, bad); olen = 3;
+        if (p[0] == MRP1_SPACE_FLASH) {   /* フラッシュ：止まったページの番地・合ったページ数・待ち直したページ数・止まったページの頭 8 バイト */
+            const GbFlashDiag *d = gb_flash_diag();
+            wr32(o + 3, d->failAddr); wr16(o + 7, d->ok); wr16(o + 9, d->late);
+            for (uint8_t i = 0; i < 8; i++) o[11 + i] = d->head[i];
+            olen = 19;
+        }
         break;
     }
     case MRP1_BEGIN:
+        if (selected != MRP1_SYS_GB && (n == 6 || n == 10)) { st = selected ? MRP1_E_UNSUPPORTED : MRP1_E_ORDER; break; }
+        if (n == 10 && p[0] == MRP1_SPACE_FLASH && p[1] == MRP1_MODE_WRITE) { st = gb_begin_flash(rd32(p + 2), rd32(p + 6)); break; }
         if (n != 6) { st = MRP1_E_FORMAT; break; }
-        if (selected != MRP1_SYS_GB) { st = selected ? MRP1_E_UNSUPPORTED : MRP1_E_ORDER; break; }
         st = gb_begin(p[0], p[1], rd32(p + 2));
         break;
     case MRP1_COMMIT: {

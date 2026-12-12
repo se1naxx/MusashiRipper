@@ -169,6 +169,46 @@ int mrp1c_write_save(Mrp1Client *c, const uint8_t *data, uint32_t len, uint32_t 
     return bad ? MRP1_E_VERIFY : MRP1_OK;
 }
 
+int mrp1c_write_flash(Mrp1Client *c, uint32_t start, const uint8_t *data, uint32_t len, uint32_t *written, uint32_t *mismatch, const Mrp1Hooks *k) {
+    *written = 0; *mismatch = 0;
+    uint8_t p[5 + 512];
+    p[0] = MRP1_SPACE_FLASH; p[1] = MRP1_MODE_WRITE; wr32(p + 2, start); wr32(p + 6, len);
+    int rc = mrp1c_call(c, MRP1_BEGIN, p, 10, mrp1c_timeouts.reply);
+    if (rc != MRP1_OK) return rc;
+    uint32_t done = 0;
+    c->flash.failAddr = 0xFFFFFFFFu; c->flash.late = 0; c->flash.valid = 0;
+    for (int i = 0; i < 8; i++) c->flash.head[i] = 0;
+    progress(k, 0, len);
+    while (done < len) {
+        if (cancelled(k)) { mrp1c_abort(c); return MRP1C_E_CANCELLED; }
+        uint32_t blk = c->info.maxBlock ? c->info.maxBlock : MRP1_MAX_BLOCK;
+        if (blk > 512) blk = 512;                         /* 4 ページまで（1 回の答えが遅くなりすぎないように） */
+        blk -= blk % MRP1_FLASH_PAGE;                     /* チビは 1 回に送れる量が少ない */
+        if (blk == 0) { mrp1c_abort(c); return MRP1_E_RANGE; }
+        uint32_t n = len - done; if (n > blk) n = blk;
+        p[0] = MRP1_SPACE_FLASH; wr32(p + 1, start + done);
+        for (uint32_t i = 0; i < n; i++) p[5 + i] = data[done + i];
+        rc = mrp1c_call(c, MRP1_WRITE, p, (uint16_t)(5 + n), mrp1c_timeouts.commit);
+        uint32_t okPages = n / MRP1_FLASH_PAGE;
+        if (c->respLen >= 19) {      /* 新しいファーム：止まったページと、合ったページ数が分かる */
+            c->flash.valid = 1;
+            okPages = rd16(c->resp + 7);
+            c->flash.late += rd16(c->resp + 9);
+            uint32_t fa = rd32(c->resp + 3);
+            if (fa != 0xFFFFFFFFu) { c->flash.failAddr = fa; for (int i = 0; i < 8; i++) c->flash.head[i] = c->resp[11 + i]; }
+        }
+        if (rc != MRP1_OK) {
+            if (c->respLen >= 3) *mismatch = rd16(c->resp + 1);
+            if (c->flash.valid) *written = done + okPages * MRP1_FLASH_PAGE;   /* この WRITE の中で合ったページまで */
+            if (rc > 0) mrp1c_abort(c);
+            return rc;
+        }
+        done += n; *written = done;
+        progress(k, done, len);
+    }
+    return mrp1c_call(c, MRP1_COMMIT, 0, 0, mrp1c_timeouts.reply);
+}
+
 int mrp1c_abort(Mrp1Client *c) { return mrp1c_call(c, MRP1_ABORT, 0, 0, mrp1c_timeouts.reply); }
 
 const char *mrp1c_status_text(int st) {

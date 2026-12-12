@@ -60,6 +60,8 @@ typedef struct Mrp1Client {
     uint16_t respLen;
     Mrp1Info info;
     uint32_t resends;                 /* 送り直した回数（テストが見る） */
+    /* フラッシュに書いたときの様子（mrp1c_write_flash が埋める） */
+    struct { uint32_t failAddr; uint32_t late; uint8_t head[8]; uint8_t valid; } flash;
 } Mrp1Client;
 
 void mrp1c_init(Mrp1Client *c, const Mrp1Io *io);
@@ -74,6 +76,10 @@ int mrp1c_gb_info(Mrp1Client *c, Mrp1GbInfo *gi);
 int mrp1c_read(Mrp1Client *c, uint8_t space, uint32_t addr, uint32_t len, uint8_t *out, const Mrp1Hooks *k);
 /* セーブを書く（BEGIN → WRITE … → COMMIT）。*mismatch に違った数（WRITE と COMMIT の合計） */
 int mrp1c_write_save(Mrp1Client *c, const uint8_t *data, uint32_t len, uint32_t *mismatch, const Mrp1Hooks *k);
+/* GB メモリ：フラッシュの空きブロック（0x60000 以上）に書く（W1）。start・len は 128 の倍数。
+   ファームが 128 バイトごとに「FF か確かめる → 書く → 読み戻して比べる」をし、違ったらその場で止める。
+   *written に、書けて照合も合ったバイト数を返す */
+int mrp1c_write_flash(Mrp1Client *c, uint32_t start, const uint8_t *data, uint32_t len, uint32_t *written, uint32_t *mismatch, const Mrp1Hooks *k);
 int mrp1c_abort(Mrp1Client *c);
 
 /* 結果コードの説明（日本語、UTF-8） */
