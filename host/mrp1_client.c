@@ -204,6 +204,30 @@ int mrp1c_write_flash(Mrp1Client *c, uint32_t start, const uint8_t *data, uint32
     return mrp1c_call(c, MRP1_COMMIT, 0, 0, mrp1c_timeouts.reply);
 }
 
+/* GB メモリの隠れた地図の前半 128 バイトを書く（W2：今は FF の項目に足すだけ。ほかが今と違えばファームが断る） */
+int mrp1c_write_map(Mrp1Client *c, const uint8_t *data, uint32_t *mismatch) {
+    *mismatch = 0;
+    uint8_t p[5 + MRP1_MAPW_LEN];
+    c->flash.failAddr = 0xFFFFFFFFu; c->flash.late = 0; c->flash.valid = 0;
+    for (int i = 0; i < 8; i++) c->flash.head[i] = 0;
+    uint32_t blk = c->info.maxBlock ? c->info.maxBlock : MRP1_MAX_BLOCK;
+    if (blk < MRP1_MAPW_LEN) return MRP1_E_UNSUPPORTED;       /* チビ：128 バイトを 1 度に送れない */
+    p[0] = MRP1_SPACE_MAPW; p[1] = MRP1_MODE_WRITE; wr32(p + 2, MRP1_MAPW_LEN);
+    int rc = mrp1c_call(c, MRP1_BEGIN, p, 6, mrp1c_timeouts.reply);
+    if (rc != MRP1_OK) return rc;
+    p[0] = MRP1_SPACE_MAPW; wr32(p + 1, 0);
+    for (uint32_t i = 0; i < MRP1_MAPW_LEN; i++) p[5 + i] = data[i];
+    rc = mrp1c_call(c, MRP1_WRITE, p, (uint16_t)(5 + MRP1_MAPW_LEN), mrp1c_timeouts.commit);
+    if (c->respLen >= 3) *mismatch = rd16(c->resp + 1);
+    if (c->respLen >= 19) {
+        c->flash.valid = 1;
+        c->flash.late = rd16(c->resp + 9);
+        c->flash.failAddr = rd32(c->resp + 3);
+        for (int i = 0; i < 8; i++) c->flash.head[i] = c->resp[11 + i];
+    }
+    return rc;
+}
+
 int mrp1c_abort(Mrp1Client *c) { return mrp1c_call(c, MRP1_ABORT, 0, 0, mrp1c_timeouts.reply); }
 
 const char *mrp1c_status_text(int st) {

@@ -434,7 +434,7 @@ static void t_gbmem_w1(void) {
     CHECK(fk.gbProgPages == 256 && fk.gbTriggers == 256, "W1：128 バイト × 256 回（%u）", fk.gbProgPages);
     CHECK(fk.gbProgLow == 0 && fk.gbProtHit == 0 && fk.gbProgOverwrite == 0, "W1：ブロック 3 より前・保護・FF でないところには書かない");
     CHECK(fk.gbBadCmds == 0, "W1：書き込み保護を外す命令（0A・02）は送らない");
-    CHECK(fk.gbFlashBad == 0 && fk.gb77 == 0, "W1：消す・保護を変える・地図の命令は送らない");
+    CHECK(fk.gbFlashBad == 0 && fk.gb77 == 0 && fk.gb60 == 0 && fk.gbMapErase == 0 && fk.gbUnprot == 0, "W1：消す・保護を変える・地図の命令は送らない");
     CHECK(fk.gbFlashMode == 0 && !fk.gbMbcOff && !fk.gbAll && !fk.gbMmcOn, "W1：終わったら元どおり");
     rc = mrp1c_read(&C, MRP1_SPACE_ROM, 0, 0x8000, buf, 0);
     CHECK(rc == 0 && memcmp(buf, fk.rom, 0x8000) == 0, "W1：そのあとも ROM がふつうに読める");
@@ -551,6 +551,86 @@ static void t_gbmem_w1(void) {
     /* GB メモリ以外には書かない */
     fk_make_rom(FK_MBC5, 0x19, 0x04, 0x00, "SOME GAME"); connect_gb();
     CHECK(mrp1c_write_flash(&C, 0x60000, data, 0x80, &wr, &bad, 0) == MRP1_E_UNSUPPORTED, "W1：GB メモリ以外には書かない");
+}
+
+/* W2：隠れた地図の FF の項目に足す（仮想空間。書き方は nocash の報告の仮説） */
+static void gbmem_map_like_rico(void) {
+    static const uint8_t ten[10] = { 0x01, 0x00, 0x30, 0x40, 0x00, 0x03, 0x24, 0x09, 0x10, 0x58 };
+    memset(fk.gbMap, 0xFF, 256);
+    fk.gbMap[0] = 0xA8; fk.gbMap[1] = 0x00; fk.gbMap[2] = 0x00;   /* 項目 0：メニュー */
+    fk.gbMap[3] = 0x2C; fk.gbMap[4] = 0x04; fk.gbMap[5] = 0x00;   /* 項目 1：カービィ */
+    memcpy(fk.gbMap + 0x6E, ten, 10);
+    fk.gbMap[0x7E] = 0x00; fk.gbMap[0x7F] = 0x00;
+}
+static void t_gbmem_w2(void) {
+    uint8_t want[128], before[256], img[0x400]; uint32_t bad = 0; int rc;
+    gbmem_fresh(); gbmem_map_like_rico(); fk.gbProt = 0x0003;
+    memcpy(want, fk.gbMap, 128); want[6] = 0x00; want[7] = 0x0C; want[8] = 0x00;   /* 項目 2：テトリス（MBC なし、32 KB、ブロック 3） */
+    memcpy(before, fk.gbMap, 256);
+#ifdef MR_CHIBI
+    rc = mrp1c_write_map(&C, want, &bad);
+    CHECK(rc == MRP1_E_UNSUPPORTED && fk.gb60 == 0 && memcmp(before, fk.gbMap, 256) == 0, "W2：チビは断る（%d）", rc);
+    return;
+#endif
+    for (int i = 0; i < 0x400; i++) img[i] = fk.rom[i * 0x400];
+    rc = mrp1c_write_map(&C, want, &bad);
+    CHECK(rc == 0 && bad == 0 && memcmp(fk.gbMap, want, 128) == 0, "W2：項目 2 にテトリスを足す（%d、%u）", rc, bad);
+    CHECK(memcmp(fk.gbMap + 128, before + 128, 128) == 0, "W2：地図の後半は変わらない");
+    int chg = 0; for (int i = 0; i < 128; i++) if (fk.gbMap[i] != before[i]) chg++;
+    CHECK(chg == 3 && fk.gbMap[0x6E] == 0x01 && fk.gbMap[0x77] == 0x58 && fk.gbMap[0x7F] == 0x00, "W2：変わったのは項目 2 の 3 バイトだけ（%d）。10 バイトと終わりはそのまま", chg);
+    CHECK(fk.gbMapWrites == 1 && fk.gb60 == 1, "W2：地図に 1 回書いた");
+    CHECK(fk.gbMapErase == 0, "W2：地図を消す命令（60 のあと 04）は 0 回");
+    CHECK(fk.gbUnprot == 0 && fk.gbProt == 0x0003, "W2：ブロック 0 の保護を外す命令（60 のあと 40）は 0 回。保護はそのまま");
+    CHECK(fk.gbBadCmds == 0 && fk.gbFlashBad == 0 && fk.gbTriggers == 0, "W2：保護の窓（0A・02）・本体を書く・ほかの命令は 0 回");
+    int same = 1; for (int i = 0; i < 0x400; i++) if (img[i] != fk.rom[i * 0x400]) same = 0;
+    CHECK(same, "W2：本体（1 MB）は変わらない");
+    CHECK(fk.gbFlashMode == 0 && !fk.gbMbcOff && !fk.gbAll && !fk.gbMmcOn, "W2：終わったら元どおり");
+    rc = mrp1c_read(&C, MRP1_SPACE_MAP, 0, 128, buf, 0);
+    CHECK(rc == 0 && memcmp(buf, want, 128) == 0, "W2：そのあと地図をふつうに読める");
+    /* もう同じ地図：命令を送らずに済ませる */
+    rc = mrp1c_write_map(&C, want, &bad);
+    CHECK(rc == 0 && fk.gb60 == 1 && fk.gbMapWrites == 1, "W2：同じ地図なら書かずに済ませる（%d）", rc);
+    /* 断る：FF でない項目・項目 0・10 バイト・終わり・項目のあと */
+    static const struct { int at; uint8_t v; const char *why; } ng[] = {
+        { 4, 0x08, "カービィの項目（FF でない）" }, { 0, 0x28, "メニューの項目 0" }, { 0x70, 0x20, "10 バイト" },
+        { 0x7F, 0x01, "終わりの値" }, { 0x7E, 0x01, "終わりの前" }, { 0x40, 0x00, "項目 7 のあと（FF の場所）" } };
+    for (unsigned n = 0; n < sizeof ng / sizeof ng[0]; n++) {
+        uint8_t w2[128]; memcpy(w2, want, 128); w2[ng[n].at] = ng[n].v;
+        memcpy(before, fk.gbMap, 256); int g = fk.gb60;
+        rc = mrp1c_write_map(&C, w2, &bad);
+        CHECK(rc == MRP1_E_RANGE && fk.gb60 == g && memcmp(before, fk.gbMap, 256) == 0, "W2：%s を変えるなら書かない（%d）", ng[n].why, rc);
+    }
+    /* 2 本目（項目 3）も足せる */
+    { uint8_t w3[128]; memcpy(w3, want, 128); w3[9] = 0x2C; w3[10] = 0x10; w3[11] = 0x00;
+      rc = mrp1c_write_map(&C, w3, &bad);
+      CHECK(rc == 0 && memcmp(fk.gbMap, w3, 128) == 0 && fk.gbMapErase == 0, "W2：次の FF の項目（項目 3）にも足せる（%d）", rc); }
+    /* 地図の形がおかしい（7F が 00 でない）なら書かない */
+    gbmem_fresh(); gbmem_map_like_rico(); fk.gbMap[0x7F] = 0x01; memcpy(before, fk.gbMap, 256);
+    { uint8_t w4[128]; memcpy(w4, fk.gbMap, 128); w4[6] = 0; w4[7] = 0x0C; w4[8] = 0;
+      CHECK(mrp1c_write_map(&C, w4, &bad) == MRP1_E_RANGE && fk.gb60 == 0 && memcmp(before, fk.gbMap, 256) == 0, "W2：地図の形がおかしければ書かない"); }
+    /* 書いても変わらないチップ：照合で止める */
+    gbmem_fresh(); gbmem_map_like_rico(); fk.gbMapFail = 1; memcpy(before, fk.gbMap, 256);
+    rc = mrp1c_write_map(&C, want, &bad);
+    CHECK(rc == MRP1_E_VERIFY && bad == 3 && memcmp(before, fk.gbMap, 256) == 0 && C.flash.failAddr == 0, "W2：照合が合わなければ止める（%d、%u）", rc, bad);
+    CHECK(fk.gbFlashMode == 0 && !fk.gbMbcOff && !fk.gbMmcOn && fk.gbMapErase == 0, "W2：止めたあとも元どおり。消さない");
+    fk.gbMapFail = 0;
+    /* 窓のしるし・ID が違えば書かない */
+    gbmem_fresh(); gbmem_map_like_rico(); fk.gbNoSig = 1;
+    CHECK(mrp1c_write_map(&C, want, &bad) == MRP1_E_UNSUPPORTED && fk.gb60 == 0, "W2：窓のしるしが見えなければ書かない");
+    gbmem_fresh(); gbmem_map_like_rico(); fk.gbDevice = 0x88;
+    CHECK(mrp1c_write_map(&C, want, &bad) == MRP1_E_UNSUPPORTED && fk.gb60 == 0, "W2：品番が 89 でなければ書かない");
+    /* 地図の準備のときに、本体の書き込み（番地 0）を頼まれても書かない（準備の印を取り違えない） */
+    gbmem_fresh(); gbmem_map_like_rico();
+    { uint16_t m = 0; uint8_t z[128]; memset(z, 0, sizeof z);
+      for (int i = 0; i < 0x400; i++) img[i] = fk.rom[i * 0x400];
+      CHECK(gb_begin(MRP1_SPACE_MAPW, MRP1_MODE_WRITE, 128) == MRP1_OK, "W2：地図の準備");
+      CHECK(gb_write(MRP1_SPACE_FLASH, 0, z, 128, &m) == MRP1_E_ORDER && fk.gbTriggers == 0 && fk.gb60 == 0, "W2：地図の準備のまま本体（ブロック 0）を頼まれても書かない");
+      int s2 = 1; for (int i = 0; i < 0x400; i++) if (img[i] != fk.rom[i * 0x400]) s2 = 0;
+      CHECK(s2, "W2：そのとき本体は変わらない");
+      gb_abort(); }
+    /* GB メモリ以外には書かない */
+    fk_make_rom(FK_MBC5, 0x19, 0x04, 0x00, "SOME GAME"); connect_gb();
+    CHECK(mrp1c_write_map(&C, want, &bad) == MRP1_E_UNSUPPORTED, "W2：GB メモリ以外には書かない");
 }
 
 static void t_gbmem(void) {
@@ -840,6 +920,7 @@ int main(void) {
     t_header_diag();
     t_gbmem();
     t_gbmem_w1();
+    t_gbmem_w2();
     t_tama5();
     t_huc();
     t_huc3_save_write();

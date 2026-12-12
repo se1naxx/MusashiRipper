@@ -80,6 +80,7 @@ int mrp1c_write_save(Mrp1Client *c, const uint8_t *data, uint32_t len, uint32_t 
    ファームが 128 バイトごとに「FF か確かめる → 書く → 読み戻して比べる」をし、違ったらその場で止める。
    *written に、書けて照合も合ったバイト数を返す */
 int mrp1c_write_flash(Mrp1Client *c, uint32_t start, const uint8_t *data, uint32_t len, uint32_t *written, uint32_t *mismatch, const Mrp1Hooks *k);
+int mrp1c_write_map(Mrp1Client *c, const uint8_t *data, uint32_t *mismatch);   /* W2：地図の前半 128 バイト（FF の項目に足すだけ） */
 int mrp1c_abort(Mrp1Client *c);
 
 /* 結果コードの説明（日本語、UTF-8） */

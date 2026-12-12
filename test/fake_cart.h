@@ -88,6 +88,14 @@ typedef struct FakeCart {
     int gbBusy;               /* 書き終わるまでの読み出し回数 */
     uint32_t gbBusyAddr; uint8_t gbBusyVal;           /* 1：書いても中身が変わらない（壊れたチップ） */          /* セクター（64 KB）ごとの保護（ビット n = セクター n） */
     uint32_t gbFlashBad;      /* 書く・消す命令（AA 55 A0 / 80）が来た回数（0 でなければいけない） */
+    /* 地図を書く仮説（nocash 2016-01-24、実機で確かめる前の仮説）：AA 55 60 のあと AA 55 E0 で地図に書く（128 バイト）、
+       AA 55 60 のあと AA 55 04 で地図を消す、AA 55 60 のあと AA 55 40 でセクター 0（ブロック 0）の保護を外す */
+    int gb60;                 /* AA 55 60 が来た回数 */
+    int gbPre60;              /* 1：直前に AA 55 60 が来た */
+    int gbMapWrites;          /* 地図に書いた回数 */
+    int gbMapErase;           /* 地図を消した回数（0 でなければいけない） */
+    int gbUnprot;             /* ブロック 0 の保護を外した回数（W2 では 0 でなければいけない） */
+    int gbMapFail;            /* 1：地図に書いても中身が変わらないチップ */
     uint32_t gb77;            /* 地図の命令が来た回数 */
     uint32_t resets;          /* /RES を入れた回数 */
     int motorOn;              /* MBC5 の振動が動いた回数 */

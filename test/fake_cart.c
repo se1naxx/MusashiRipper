@@ -228,7 +228,19 @@ void hal_gb_write(uint16_t a, uint8_t v) {
                 return;
             }
             uint32_t fa = a < 0x4000 ? a : ((fk.bank1 & 0x3F) * 0x4000u + (a - 0x4000u));
-            if (v == 0xF0 && fk.gbFlashMode != 3) { fk.gbFlashStep = 0; fk.gbFlashMode = 0; fk.gbHidden77 = 0; return; }
+            if (v == 0xF0 && fk.gbFlashMode != 3 && fk.gbFlashMode != 6) { fk.gbFlashStep = 0; fk.gbFlashMode = 0; fk.gbHidden77 = 0; fk.gbPre60 = 0; return; }
+            if (fk.gbFlashMode == 6) {     /* 地図のバッファ（0000〜007F）。同じ位置への 2 回目で書き始める（W1 と同じ仮説）。F0 では書かない */
+                if (fa >= 0x80) { fk.gbFlashBad++; return; }
+                if (fk.gbBufCnt[fa] >= 1) {
+                    if (v == 0xF0) { fk.gbF0Abort++; fk.gbFlashMode = 0; return; }
+                    if (!fk.gbMapFail) for (int i = 0; i < 128; i++) fk.gbMap[i] &= fk.gbBuf[i];
+                    fk.gbMapWrites++;
+                    fk.gbFlashMode = 4; fk.gbBusy = 5; fk.gbBusyAddr = fa; fk.gbBusyVal = v;
+                    return;
+                }
+                fk.gbBuf[fa] = v; fk.gbBufCnt[fa]++;
+                return;
+            }
             if (fk.gbFlashMode == 3) {     /* 書くバッファに入れる。最後の位置（7F）への 2 回目で書き始める */
                 uint32_t base = fa & ~0x7Fu;
                 int rep = fk.gbTrigAny ? fk.gbBufCnt[fa & 0x7F] >= 1 : ((fa & 0x7F) == 0x7F && fk.gbBuf7F >= 1);
@@ -262,6 +274,14 @@ void hal_gb_write(uint16_t a, uint8_t v) {
             if (fk.gbFlashStep == 1 && (fa & 0x7FFF) == 0x2AAA && v == 0x55) { fk.gbFlashStep = 2; return; }
             if (fk.gbFlashStep == 2 && (fa & 0x7FFF) == 0x5555) {
                 fk.gbFlashStep = 0;
+                if (fk.gbPre60) {          /* AA 55 60 のあとの 2 つ目 */
+                    fk.gbPre60 = 0;
+                    if (v == 0xE0) { fk.gbFlashMode = 6; memset(fk.gbBuf, 0xFF, 128); memset(fk.gbBufCnt, 0, 128); return; }
+                    if (v == 0x04) { fk.gbMapErase++; memset(fk.gbMap, 0xFF, 256); return; }
+                    if (v == 0x40) { fk.gbUnprot++; fk.gbProt &= ~0x0003u; return; }
+                    fk.gbFlashBad++; return;
+                }
+                if (v == 0x60) { fk.gb60++; fk.gbPre60 = 1; return; }
                 if (v == 0x90) { fk.gbFlashMode = 1; return; }
                 if (v == 0xA0) { fk.gbFlashMode = 3; memset(fk.gbBuf, 0xFF, 128); memset(fk.gbBufCnt, 0, 128); fk.gbBufBase = 0xFFFFFFFFu; fk.gbBuf7F = 0; return; }
                 if (v == 0x77) { fk.gb77++; if (++fk.gbHidden77 == 2) fk.gbFlashMode = 2; return; }
