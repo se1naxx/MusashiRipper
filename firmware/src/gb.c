@@ -382,7 +382,8 @@ static uint8_t read_rom(uint32_t addr, uint16_t len, uint8_t *out) {
      HuC1：0x0E = 赤外線、それ以外 = RAM。RAM は閉じられない。0x0A（ゲーム自身も $0787 で使う）で RAM。
      HuC3：0x0 = RAM 読むだけ、0xA = RAM 読み書き、0xB・0xC・0xD = 時計、0xE = 赤外線。
            読むときは 0x0（ゲーム自身も $03D5 で使う）。書き換えられないので、間違って書いても安全。
-   どちらも 0x0E（赤外線）は決して書かない。HuC3 の 0xB-0xD（時計）は、時計を読むとき（read_rtc_huc3）だけ。 */
+   どちらも 0x0E（赤外線）は決して書かない。HuC3 の 0xB-0xD（時計）は、時計を読むとき（read_rtc_huc3）だけ。
+   HuC3 の 0xA（読み書き）は、セーブを書き戻すとき（gb_begin〜gb_commit）だけ。終わったら 0x0（読むだけ）に戻す。 */
 static void sram_open(void) {
     if (gb_cart.mapper == MRP1_GB_HUC3) { W(0x0000, 0x00); return; }
     W(0x0000, 0x0A);
@@ -601,16 +602,18 @@ uint8_t gb_begin(uint8_t space, uint8_t mode, uint32_t total) {
     if (mode != MRP1_MODE_WRITE) return MRP1_E_FORMAT;
     if (space != MRP1_SPACE_SAVE) return MRP1_E_UNSUPPORTED;   /* ROM と時計は書かない（時計は第 3 段） */
     if (gb_cart.saveSize == 0) return MRP1_E_UNSUPPORTED;
-    if (gb_cart.mapper == MRP1_GB_TAMA5 || gb_cart.mapper == MRP1_GB_HUC1 || gb_cart.mapper == MRP1_GB_HUC3
+    if (gb_cart.mapper == MRP1_GB_TAMA5 || gb_cart.mapper == MRP1_GB_HUC1
         || gb_cart.mapper == MRP1_GB_MMM01 || gb_cart.mapper == MRP1_GB_GBMEM)
-        return MRP1_E_UNSUPPORTED;   /* たまごっち・HuC1・HuC3・MMM01・GB メモリのセーブは、まだ書かない */
+        return MRP1_E_UNSUPPORTED;   /* たまごっち・HuC1・MMM01・GB メモリのセーブは、まだ書かない */
     if (total != gb_cart.saveSize) return MRP1_E_RANGE;
     ws.active = 1; ws.next = 0; ws.total = total; ws.mism = 0;
 #ifndef MR_CHIBI
     if (gb_cart.mapper == MRP1_GB_MBC7) { for (uint16_t i = 0; i < 256; i++) ee_buf[i] = 0xFF; }
     else sram_open();
+    if (gb_cart.mapper == MRP1_GB_HUC3) W(0x0000, 0x0A);   /* HuC3：書くときだけ「RAM 読み書き」（0xA）。時計（0xB〜0xD）・赤外線（0xE）は選ばない */
 #else
     sram_open();
+    if (gb_cart.mapper == MRP1_GB_HUC3) W(0x0000, 0x0A);
     if (gb_cart.mapper == MRP1_GB_MBC7) {
         ee_half = 0;
         ee_simple(0x0C0);           /* EWEN */
