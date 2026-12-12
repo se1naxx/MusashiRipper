@@ -25,6 +25,7 @@ uint8_t gb_read(uint8_t space, uint32_t addr, uint16_t len, uint8_t *out);
 uint8_t gb_begin(uint8_t space, uint8_t mode, uint32_t total);
 uint8_t gb_write(uint8_t space, uint32_t addr, const uint8_t *data, uint16_t len, uint16_t *mismatch);
 uint8_t gb_commit(uint16_t *mismatch);
+uint8_t gb_begin_flash(uint32_t start, uint32_t len);       /* GB メモリ：空きブロックに書く準備（W1） */
 void    gb_abort(void);                                   /* カートを安全な状態に戻す */
 
 #endif

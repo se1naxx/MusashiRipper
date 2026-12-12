@@ -406,6 +406,73 @@ static void t_header_diag(void) {
 }
 
 /* GB メモリ（G-MMC1）：メニューのヘッダーで見分け、隠し窓で全部を見せて 1 MB とセーブ 128 KB を読む */
+
+/* GB メモリ：空きブロックに本体を書く（W1）。ファームが自分で守ることを確かめる */
+static void gbmem_fresh(void) {
+    fk_make_rom(FK_GBMEM, 0x19, 0x05, 0x00, "NP M-MENU  MENU");
+    memset(fk.rom + 0x60000, 0xFF, 0xA0000);   /* ブロック 3〜7 は空き */
+    connect_gb();
+}
+static void t_gbmem_w1(void) {
+    Mrp1GbInfo gi; uint32_t wr = 0, bad = 0; int rc;
+    static uint8_t img[0x100000], data[0x8000];
+    for (int i = 0; i < 0x8000; i++) data[i] = (uint8_t)(i * 7 + (i >> 8) + 1);
+    data[5] = 0xFF; data[0x7F] = 0x00;
+
+    gbmem_fresh(); mrp1c_gb_info(&C, &gi);
+    memcpy(img, fk.rom, 0x100000);
+#ifdef MR_CHIBI
+    rc = mrp1c_write_flash(&C, 0x60000, data, 0x8000, &wr, &bad, 0);
+    CHECK(rc == MRP1_E_UNSUPPORTED && fk.gbTriggers == 0 && memcmp(img, fk.rom, 0x100000) == 0, "W1：チビは断る（%d）", rc);
+    return;
+#endif
+    rc = mrp1c_write_flash(&C, 0x60000, data, 0x8000, &wr, &bad, 0);
+    CHECK(rc == 0 && wr == 0x8000 && bad == 0, "W1：32 KB をブロック 3 に書く（%d、%u、%u）", rc, wr, bad);
+    CHECK(memcmp(fk.rom + 0x60000, data, 0x8000) == 0, "W1：書いた中身が合う（偶数のバンクも）");
+    CHECK(memcmp(fk.rom, img, 0x60000) == 0 && memcmp(fk.rom + 0x68000, img + 0x68000, 0x98000) == 0, "W1：ほかの場所は 1 バイトも変わらない");
+    CHECK(fk.gbProgPages == 256 && fk.gbTriggers == 256, "W1：128 バイト × 256 回（%u）", fk.gbProgPages);
+    CHECK(fk.gbProgLow == 0 && fk.gbProtHit == 0 && fk.gbProgOverwrite == 0, "W1：ブロック 3 より前・保護・FF でないところには書かない");
+    CHECK(fk.gbBadCmds == 0, "W1：書き込み保護を外す命令（0A・02）は送らない");
+    CHECK(fk.gbFlashBad == 0 && fk.gb77 == 0, "W1：消す・保護を変える・地図の命令は送らない");
+    CHECK(fk.gbFlashMode == 0 && !fk.gbMbcOff && !fk.gbAll && !fk.gbMmcOn, "W1：終わったら元どおり");
+    rc = mrp1c_read(&C, MRP1_SPACE_ROM, 0, 0x8000, buf, 0);
+    CHECK(rc == 0 && memcmp(buf, fk.rom, 0x8000) == 0, "W1：そのあとも ROM がふつうに読める");
+
+    /* もう一度同じ場所：FF ではないので書かない */
+    uint32_t pages = fk.gbProgPages;
+    memcpy(img, fk.rom, 0x100000);
+    rc = mrp1c_write_flash(&C, 0x60000, data, 0x80, &wr, &bad, 0);
+    CHECK(rc == MRP1_E_RANGE && wr == 0 && fk.gbProgPages == pages && memcmp(img, fk.rom, 0x100000) == 0, "W1：空きでないところには書かない（%d）", rc);
+
+    /* W1a：奇数のバンクに 128 バイトだけ（バンクを切り替えない道） */
+    gbmem_fresh(); memcpy(img, fk.rom, 0x100000);
+    rc = mrp1c_write_flash(&C, 0x64000, data + 0x4000, 0x80, &wr, &bad, 0);
+    CHECK(rc == 0 && fk.gbProgPages == 1 && memcmp(fk.rom + 0x64000, data + 0x4000, 0x80) == 0, "W1a：奇数のバンクに 128 バイト（%d）", rc);
+    memcpy(img + 0x64000, data + 0x4000, 0x80);
+    CHECK(memcmp(img, fk.rom, 0x100000) == 0, "W1a：その 128 バイトのほかは変わらない");
+
+    /* 範囲の外は、パソコン側が頼んでも断る */
+    gbmem_fresh(); memcpy(img, fk.rom, 0x100000);
+    CHECK(mrp1c_write_flash(&C, 0x40000, data, 0x80, &wr, &bad, 0) == MRP1_E_RANGE, "W1：ブロック 2 には書かない");
+    CHECK(mrp1c_write_flash(&C, 0x00000, data, 0x80, &wr, &bad, 0) == MRP1_E_RANGE, "W1：ブロック 0 には書かない");
+    CHECK(mrp1c_write_flash(&C, 0x5FF80, data, 0x100, &wr, &bad, 0) == MRP1_E_RANGE, "W1：ブロック 3 の手前にまたがるのも断る");
+    CHECK(mrp1c_write_flash(&C, 0x60001, data, 0x80, &wr, &bad, 0) == MRP1_E_RANGE, "W1：128 の倍数でない番地は断る");
+    CHECK(mrp1c_write_flash(&C, 0x60000, data, 100, &wr, &bad, 0) == MRP1_E_RANGE, "W1：128 の倍数でない長さは断る");
+    CHECK(mrp1c_write_flash(&C, 0xFFF80, data, 0x100, &wr, &bad, 0) == MRP1_E_RANGE, "W1：1 MB を超えるのは断る");
+    CHECK(fk.gbTriggers == 0 && memcmp(img, fk.rom, 0x100000) == 0, "W1：断ったときは何も書かない");
+
+    /* 書いても中身が変わらない（照合が合わない）：最初の 128 バイトで止める */
+    gbmem_fresh(); fk.gbProgFail = 1;
+    rc = mrp1c_write_flash(&C, 0x60000, data, 0x8000, &wr, &bad, 0);
+    CHECK(rc == MRP1_E_VERIFY && bad > 0 && wr == 0 && fk.gbTriggers == 1, "W1：照合が合わなければ、その場で止める（%d、%u、%u）", rc, bad, fk.gbTriggers);
+    CHECK(fk.gbFlashMode == 0 && !fk.gbMbcOff && !fk.gbAll && !fk.gbMmcOn, "W1：止めたあとも元どおり");
+    fk.gbProgFail = 0;
+
+    /* GB メモリ以外には書かない */
+    fk_make_rom(FK_MBC5, 0x19, 0x04, 0x00, "SOME GAME"); connect_gb();
+    CHECK(mrp1c_write_flash(&C, 0x60000, data, 0x80, &wr, &bad, 0) == MRP1_E_UNSUPPORTED, "W1：GB メモリ以外には書かない");
+}
+
 static void t_gbmem(void) {
     fk_make_rom(FK_GBMEM, 0x19, 0x05, 0x00, "NP M-MENU  MENU");   /* フラッシュ 1 MB（ヘッダーはメニュー：128 KB） */
     connect_gb();
@@ -672,6 +739,7 @@ int main(void) {
     t_unsupported();
     t_header_diag();
     t_gbmem();
+    t_gbmem_w1();
     t_tama5();
     t_huc();
     t_huc3_save_write();

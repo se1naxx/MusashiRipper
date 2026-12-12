@@ -68,7 +68,14 @@ typedef struct FakeCart {
     uint8_t gbMap[256];       /* 隠れた地図 */
     uint8_t gbMaker;          /* ID のメーカー（Macronix = 0xC2） */
     uint8_t gbIdA14Only;      /* 1：命令の番地を A0〜A14 だけでなく全部見る（上のビットが 0 でないと ID 読みに入らない） */
-    uint16_t gbProt;          /* セクター（64 KB）ごとの保護（ビット n = セクター n） */
+    uint16_t gbProt;
+    uint8_t gbBuf[128]; uint32_t gbBufBase; uint8_t gbBuf7F;   /* 書くバッファ（仮説のモデル） */
+    uint32_t gbTriggers;      /* 書き始めた回数 */
+    uint32_t gbProgPages;     /* 書けた 128 バイトの数 */
+    uint32_t gbProgLow;       /* ブロック 3 より前に書こうとした数（0 でなければいけない） */
+    uint32_t gbProtHit;       /* 保護されたセクターに書こうとした数 */
+    uint32_t gbProgOverwrite; /* FF でないところに書いた数（0 でなければいけない） */
+    int gbProgFail;           /* 1：書いても中身が変わらない（壊れたチップ） */          /* セクター（64 KB）ごとの保護（ビット n = セクター n） */
     uint32_t gbFlashBad;      /* 書く・消す命令（AA 55 A0 / 80）が来た回数（0 でなければいけない） */
     uint32_t gb77;            /* 地図の命令が来た回数 */
     uint32_t resets;          /* /RES を入れた回数 */
