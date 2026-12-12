@@ -224,14 +224,18 @@ void hal_gb_write(uint16_t a, uint8_t v) {
         }
         if (fk.gbMbcOff) {                 /* MBC が切れているあいだ：書き込みはフラッシュの命令 */
             if (a >= 0x0120 && a <= 0x013F) {   /* 窓への書き込み：書くバッファの途中なら、バッファにも入る（悪いほうに考える） */
-                if (fk.gbFlashMode == 3) { fk.gbBuf[a & 0x7F] = v; if ((a & 0x7F) == 0x7F) fk.gbBuf7F++; }
+                if (fk.gbFlashMode == 3) { fk.gbBuf[a & 0x7F] = v; fk.gbBufCnt[a & 0x7F]++; if ((a & 0x7F) == 0x7F) fk.gbBuf7F++; }
                 return;
             }
             uint32_t fa = a < 0x4000 ? a : ((fk.bank1 & 0x3F) * 0x4000u + (a - 0x4000u));
             if (v == 0xF0 && fk.gbFlashMode != 3) { fk.gbFlashStep = 0; fk.gbFlashMode = 0; fk.gbHidden77 = 0; return; }
             if (fk.gbFlashMode == 3) {     /* 書くバッファに入れる。最後の位置（7F）への 2 回目で書き始める */
                 uint32_t base = fa & ~0x7Fu;
-                if ((fa & 0x7F) == 0x7F && fk.gbBuf7F >= 1 && base == fk.gbBufBase) {
+                int rep = fk.gbTrigAny ? fk.gbBufCnt[fa & 0x7F] >= 1 : ((fa & 0x7F) == 0x7F && fk.gbBuf7F >= 1);
+                if (rep && base == fk.gbBufBase && v == 0xF0) {   /* この値では合図にならない */
+                    fk.gbF0Abort++; fk.gbFlashMode = 0; fk.gbFlashStep = 0; return;
+                }
+                if (rep && base == fk.gbBufBase) {
                     fk.gbTriggers++;
                     if (base < 0x60000) fk.gbProgLow++;
                     if ((fk.gbProt >> (base >> 16)) & 1) fk.gbProtHit++;
@@ -246,7 +250,8 @@ void hal_gb_write(uint16_t a, uint8_t v) {
                     if (fk.gbDataPoll) fk.gbFlashMode = 5;
                     return;
                 }
-                fk.gbBuf[fa & 0x7F] = v; fk.gbBufBase = base;
+                if (base != fk.gbBufBase) memset(fk.gbBufCnt, 0, 128);
+                fk.gbBuf[fa & 0x7F] = v; fk.gbBufBase = base; fk.gbBufCnt[fa & 0x7F]++;
                 if ((fa & 0x7F) == 0x7F) fk.gbBuf7F++;
                 return;
             }
@@ -258,7 +263,7 @@ void hal_gb_write(uint16_t a, uint8_t v) {
             if (fk.gbFlashStep == 2 && (fa & 0x7FFF) == 0x5555) {
                 fk.gbFlashStep = 0;
                 if (v == 0x90) { fk.gbFlashMode = 1; return; }
-                if (v == 0xA0) { fk.gbFlashMode = 3; memset(fk.gbBuf, 0xFF, 128); fk.gbBufBase = 0xFFFFFFFFu; fk.gbBuf7F = 0; return; }
+                if (v == 0xA0) { fk.gbFlashMode = 3; memset(fk.gbBuf, 0xFF, 128); memset(fk.gbBufCnt, 0, 128); fk.gbBufBase = 0xFFFFFFFFu; fk.gbBuf7F = 0; return; }
                 if (v == 0x77) { fk.gb77++; if (++fk.gbHidden77 == 2) fk.gbFlashMode = 2; return; }
                 fk.gbFlashBad++; return;      /* 90・77 以外（書く・消す・保護を変える…）はすべて数える */
             }

@@ -411,6 +411,7 @@ static void t_header_diag(void) {
 static void gbmem_fresh(void) {
     fk_make_rom(FK_GBMEM, 0x19, 0x05, 0x00, "NP M-MENU  MENU");
     memset(fk.rom + 0x60000, 0xFF, 0xA0000);   /* ブロック 3〜7 は空き */
+    fk.gbTrigAny = 1;                          /* 今の仮説：同じ位置への 2 回目で書き始める（7F だけのチップは別に試す） */
     connect_gb();
 }
 static void t_gbmem_w1(void) {
@@ -509,6 +510,44 @@ static void t_gbmem_w1(void) {
     fk.gbFailFrom = 0; connect_gb();   /* 止まったあとは ABORT で電源が切れている（ダンパーは毎回 SELECT からやり直す） */
     rc = mrp1c_write_flash(&C, 0x60000, data, 0x8000, &wr, &bad, 0);
     CHECK(rc == 0 && memcmp(fk.rom + 0x60000, data, 0x8000) == 0, "止まったあと、もう一度「全部」：書いたページは飛ばして続きから書ける（%d）", rc);
+    /* 最後のバイトによって合図の位置を変える */
+    {
+        static uint8_t f0[0x200];
+        for (int i = 0; i < 0x200; i++) f0[i] = (uint8_t)(i * 5 + 2);
+        f0[0x7F] = 0xF0;                                   /* 1 枚目：最後が F0 */
+        f0[0x80 + 0x7F] = 0xF0; f0[0x80 + 0x7E] = 0xF0;    /* 2 枚目：最後の 2 つが F0 */
+        f0[0x100 + 0x40] = 0xF0;                           /* 3 枚目：途中に F0（今までどおり） */
+        for (int any = 0; any < 2; any++) {
+            gbmem_fresh(); fk.gbTrigAny = any; memcpy(img, fk.rom, 0x100000);
+            rc = mrp1c_write_flash(&C, 0x60000, f0, 0x200, &wr, &bad, 0);
+            if (any) {
+                CHECK(rc == 0 && wr == 0x200 && memcmp(fk.rom + 0x60000, f0, 0x200) == 0 && fk.gbF0Abort == 0,
+                      "最後が F0 のページ：F0 でない位置で合図して書ける（%d、%u）", rc, wr);
+                memcpy(img + 0x60000, f0, 0x200);
+                CHECK(memcmp(img, fk.rom, 0x100000) == 0 && fk.gbProgOverwrite == 0, "最後が F0 のページ：ほかは 1 バイトも変わらない");
+            } else {
+                CHECK(rc == MRP1_E_VERIFY && wr == 0 && C.flash.failAddr == 0x60000 && fk.gbF0Abort == 0 && fk.gbTriggers == 0,
+                      "合図が 7F でなければならないチップなら：書き始まらず、その場で止まる（%d）", rc);
+                CHECK(memcmp(img, fk.rom, 0x100000) == 0, "そのときも何も変わらない（FF のまま）");
+                connect_gb();
+            }
+            CHECK(fk.gbFlashBad == 0 && fk.gbBadCmds == 0 && fk.gb77 == 0, "最後が F0 のページ：ほかの命令は送らない");
+            fk.gbTrigAny = 0;
+        }
+        /* ふつうのページ（最後が F0 でない）は、どちらのチップでも今までどおり */
+        static uint8_t nf0[0x400];
+        for (int i = 0; i < 0x400; i++) nf0[i] = (uint8_t)(i * 3 + 1);
+        for (int pg = 0; pg < 8; pg++) if (nf0[pg * 0x80 + 0x7F] == 0xF0) nf0[pg * 0x80 + 0x7F] = 0x0F;
+        gbmem_fresh(); fk.gbTrigAny = 0;
+        rc = mrp1c_write_flash(&C, 0x60000, nf0, 0x400, &wr, &bad, 0);
+        CHECK(rc == 0 && memcmp(fk.rom + 0x60000, nf0, 0x400) == 0 && fk.gbTriggers == 8, "ふつうのページは今までどおり 7F で合図（7F だけのチップでも書ける）（%d）", rc);
+        /* 全部 F0 のページ：合図が出せないので書かない */
+        static uint8_t allf0[0x80]; memset(allf0, 0xF0, sizeof allf0);
+        gbmem_fresh(); memcpy(img, fk.rom, 0x100000);
+        rc = mrp1c_write_flash(&C, 0x60000, allf0, 0x80, &wr, &bad, 0);
+        CHECK(rc == MRP1_E_UNSUPPORTED && fk.gbTriggers == 0 && memcmp(img, fk.rom, 0x100000) == 0, "全部 F0 のページは書かない（%d）", rc);
+        connect_gb();
+    }
     /* GB メモリ以外には書かない */
     fk_make_rom(FK_MBC5, 0x19, 0x04, 0x00, "SOME GAME"); connect_gb();
     CHECK(mrp1c_write_flash(&C, 0x60000, data, 0x80, &wr, &bad, 0) == MRP1_E_UNSUPPORTED, "W1：GB メモリ以外には書かない");

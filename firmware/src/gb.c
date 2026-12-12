@@ -601,6 +601,7 @@ uint8_t gb_read(uint8_t space, uint32_t addr, uint16_t len, uint8_t *out) {
    リコの承認の範囲（2026-12-12）：本体だけ、空きブロック 3〜7 だけ。地図・ディレクトリ・ブロック 0 には書かない。
    書き方は iceboy の資料の仮説（実機で確かめる前の仮説としてのみ使う）：
      AA・55・A0 のあと、最大 128 バイトをチップのバッファに入れ（位置は A0〜A6）、最後の位置にもう一度書くと書き始める。
+     最後のバイトによっては、合図の位置を変える。
      書いているあいだはビット 7 が 0、終わると 1。終わったら F0 を 2 回。
    守り（ファームが自分で守る。パソコン側の間違いでも破らない）：
    - 番地はブロック 3（0x60000）以上だけ。128 バイト単位
@@ -628,15 +629,20 @@ static uint8_t flash_page(uint32_t fa, const uint8_t *d, uint16_t *bad) {
     if (!(bank & 1)) gbm_bank((uint8_t)(bank | 1));
     fw(0x5555, 0xAA); fw(0x2AAA, 0x55); fw(0x5555, 0xA0);
     if (!(bank & 1)) gbm_bank(bank);
-    for (uint8_t i = 0; i < MRP1_FLASH_PAGE; i++) fw((uint16_t)(cpu + i), d[i]);
-    fw((uint16_t)(cpu + MRP1_FLASH_PAGE - 1), d[MRP1_FLASH_PAGE - 1]);   /* 最後の位置にもう一度：書き始める */
+    /* 書き始めの合図の位置 k：ふつうは最後（7F）。最後のバイトによっては、合図の位置を変える */
+    int16_t k = MRP1_FLASH_PAGE - 1;
+    while (k >= 0 && d[k] == 0xF0) k--;
+    if (k < 0) { *bad = MRP1_FLASH_PAGE; fd.failAddr = fa; return MRP1_E_UNSUPPORTED; }   /* 合図が出せない */
+    for (uint8_t i = 0; i < MRP1_FLASH_PAGE; i++) if (i != k) fw((uint16_t)(cpu + i), d[i]);
+    fw((uint16_t)(cpu + k), d[k]);
+    fw((uint16_t)(cpu + k), d[k]);   /* 同じ位置にもう一度：書き始める */
     /* 書き終わりの待ち方：チップがどちらの答え方でも待てるようにする（ミューズの指摘）
        ・仮説（iceboy）：状態を返す。書いているあいだビット 7 = 0、終わると 1。F0 で読む状態に戻る
        ・標準品：データの見張り。書いているあいだビット 7 = 書いた値の反対、終わると書いた値そのもの
        読めた値が書いた値と同じなら終わり。ビット 7 が 1 なら F0 を送ってもう一度読み、書いた値なら終わり
        （標準品は書いている途中の F0 を受け付けない）。最後は、待ちきれたかどうかではなく、読み戻しの照合だけで決める */
-    uint8_t last = d[MRP1_FLASH_PAGE - 1];
-    uint16_t lc = (uint16_t)(cpu + MRP1_FLASH_PAGE - 1);
+    uint8_t last = d[k];
+    uint16_t lc = (uint16_t)(cpu + k);
     for (uint16_t t = 0; t < 4000; t++) {                                 /* 最大 200 ms */
         uint8_t v = hal_gb_read(lc);
         if (v == last) break;
