@@ -126,6 +126,12 @@ sh test/run_tests.sh
 
 通信の決まり（MRP1）は、MusashiRipper 仕様書 v0.1 と `firmware/src/mrp1_defs.h` にあります。
 
+## 開発について
+
+MusashiRipper は、作者が AI アシスタント（Claude、Muse など）と一緒に開発しています。実機での確認は作者が行い、採用する変更は作者が決めています。
+
+ほかの吸い出し機のファームウェアのソース（CheapDumperJP のファームウェア、sanni/cartreader、FlashGBX、GBxCart RW など）は見ずに、データシート・公開されている資料・実機での確かめから作っています。公開資料から仮説を借りたときは、実機で確かめてから使います。
+
 ## ライセンス
 
 ファームウェアと PC 側のコードは MIT（LICENSE）です。基板の回路図のクレジットは CREDITS.md にあります。
