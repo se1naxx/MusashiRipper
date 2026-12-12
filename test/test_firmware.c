@@ -438,6 +438,16 @@ static void t_gbmem_w1(void) {
     rc = mrp1c_read(&C, MRP1_SPACE_ROM, 0, 0x8000, buf, 0);
     CHECK(rc == 0 && memcmp(buf, fk.rom, 0x8000) == 0, "W1：そのあとも ROM がふつうに読める");
 
+    /* 書き終わりの待ち方：最後のバイトのビット 7 が 0 でも、1 でも、どちらの答え方でも成功する */
+    for (int mode = 0; mode < 2; mode++) for (int last = 0; last < 2; last++) {
+        uint8_t pg[128]; for (int i = 0; i < 128; i++) pg[i] = (uint8_t)(i + 3);
+        pg[127] = last ? 0xC5 : 0x45;
+        gbmem_fresh(); fk.gbDataPoll = mode;
+        rc = mrp1c_write_flash(&C, 0x64000, pg, 0x80, &wr, &bad, 0);
+        CHECK(rc == 0 && memcmp(fk.rom + 0x64000, pg, 128) == 0, "W1：書き終わりを待てる（%s、最後のビット 7 = %d）", mode ? "標準品" : "仮説", last);
+        fk.gbDataPoll = 0;
+    }
+    gbmem_fresh(); mrp1c_write_flash(&C, 0x60000, data, 0x8000, &wr, &bad, 0);
     /* もう一度同じ場所：FF ではないので書かない */
     uint32_t pages = fk.gbProgPages;
     memcpy(img, fk.rom, 0x100000);

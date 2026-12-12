@@ -150,7 +150,14 @@ uint8_t hal_gb_read(uint16_t a) {
         switch (fa & 3) { case 0: return fk.gbMaker; case 1: return fk.gbDevice; case 2: return (fk.gbProt >> (fa >> 16)) & 1; default: return 0; }
     }
     if (fk.kind == FK_GBMEM && fk.gbFlashMode == 2) return fk.gbMap[a & 0xFF];
-    if (fk.kind == FK_GBMEM && fk.gbFlashMode == 4) return 0x80;   /* 書き終わった（状態を読む） */
+    if (fk.kind == FK_GBMEM && fk.gbFlashMode == 4) {   /* 仮説の答え方：状態（途中は 00、終わると 80） */
+        if (fk.gbBusy) { fk.gbBusy--; return 0x00; }
+        return 0x80;
+    }
+    if (fk.kind == FK_GBMEM && fk.gbFlashMode == 5) {   /* 標準品の答え方：途中はビット 7 が反対、終わると値そのもの */
+        if (fk.gbBusy) { fk.gbBusy--; return (uint8_t)((fk.gbBusyVal ^ 0x80) & 0x80); }
+        fk.gbFlashMode = 0;
+    }
     if (fk.kind == FK_GBMEM && fk.gbFlashMode == 3) return 0x00;   /* バッファの途中 */
     if (fk.kind == FK_GBMEM && fk.gbMmcOn && !fk.gbNoSig && a >= 0x0120 && a <= 0x013F) {
         static const uint8_t fixed[8] = { 0x21, 0, 0, 0, 0, 0x87, 0x78, 0x5A };
@@ -231,13 +238,16 @@ void hal_gb_write(uint16_t a, uint8_t v) {
                         fk.gbProgPages++;
                     }
                     fk.gbFlashMode = 4;    /* 終わった：読むとビット 7 が 1 */
+                    fk.gbBusy = 5; fk.gbBusyAddr = fa; fk.gbBusyVal = v;   /* 5 回読むまでは書いている途中 */
+                    if (fk.gbDataPoll) fk.gbFlashMode = 5;
                     return;
                 }
                 fk.gbBuf[fa & 0x7F] = v; fk.gbBufBase = base;
                 if ((fa & 0x7F) == 0x7F) fk.gbBuf7F++;
                 return;
             }
-            if (fk.gbFlashMode == 4) { if (v == 0xF0) { fk.gbFlashMode = 0; fk.gbFlashStep = 0; } return; }
+            if (fk.gbFlashMode == 4) { if (v == 0xF0 && fk.gbBusy == 0) { fk.gbFlashMode = 0; fk.gbFlashStep = 0; } return; }
+            if (fk.gbFlashMode == 5) { if (fk.gbBusy == 0) { fk.gbFlashMode = 0; fk.gbFlashStep = 0; } return; }   /* 途中の書き込みは無視 */
             if (fk.gbIdA14Only && fa > 0x7FFF) { fk.gbFlashStep = 0; return; }   /* 上のビットも見るチップ：命令にならない */
             if (fk.gbFlashStep == 0 && (fa & 0x7FFF) == 0x5555 && v == 0xAA) { fk.gbFlashStep = 1; return; }
             if (fk.gbFlashStep == 1 && (fa & 0x7FFF) == 0x2AAA && v == 0x55) { fk.gbFlashStep = 2; return; }

@@ -622,15 +622,22 @@ static uint8_t flash_page(uint32_t fa, const uint8_t *d, uint16_t *bad) {
     if (!(bank & 1)) gbm_bank(bank);
     for (uint8_t i = 0; i < MRP1_FLASH_PAGE; i++) fw((uint16_t)(cpu + i), d[i]);
     fw((uint16_t)(cpu + MRP1_FLASH_PAGE - 1), d[MRP1_FLASH_PAGE - 1]);   /* 最後の位置にもう一度：書き始める */
-    uint8_t done = 0;
-    for (uint16_t t = 0; t < 4000 && !done; t++) {                       /* 最大 200 ms */
-        if (hal_gb_read((uint16_t)(cpu + MRP1_FLASH_PAGE - 1)) & 0x80) done = 1;
-        else hal_delay_us(50);
+    /* 書き終わりの待ち方：チップがどちらの答え方でも待てるようにする（ミューズの指摘）
+       ・仮説（iceboy）：状態を返す。書いているあいだビット 7 = 0、終わると 1。F0 で読む状態に戻る
+       ・標準品：データの見張り。書いているあいだビット 7 = 書いた値の反対、終わると書いた値そのもの
+       読めた値が書いた値と同じなら終わり。ビット 7 が 1 なら F0 を送ってもう一度読み、書いた値なら終わり
+       （標準品は書いている途中の F0 を受け付けない）。最後は、待ちきれたかどうかではなく、読み戻しの照合だけで決める */
+    uint8_t last = d[MRP1_FLASH_PAGE - 1];
+    uint16_t lc = (uint16_t)(cpu + MRP1_FLASH_PAGE - 1);
+    for (uint16_t t = 0; t < 4000; t++) {                                 /* 最大 200 ms */
+        uint8_t v = hal_gb_read(lc);
+        if (v == last) break;
+        if (v & 0x80) { fw(0x0000, 0xF0); if (hal_gb_read(lc) == last) break; }
+        hal_delay_us(50);
     }
     fw(0x0000, 0xF0); fw(0x0000, 0xF0);
     for (uint8_t i = 0; i < MRP1_FLASH_PAGE; i++)
         if (hal_gb_read((uint16_t)(cpu + i)) != d[i]) (*bad)++;
-    if (!done && *bad == 0) *bad = 1;
     return *bad ? MRP1_E_VERIFY : MRP1_OK;
 }
 

@@ -77,7 +77,10 @@ typedef struct FakeCart {
     uint32_t gbProgLow;       /* ブロック 3 より前に書こうとした数（0 でなければいけない） */
     uint32_t gbProtHit;       /* 保護されたセクターに書こうとした数 */
     uint32_t gbProgOverwrite; /* FF でないところに書いた数（0 でなければいけない） */
-    int gbProgFail;           /* 1：書いても中身が変わらない（壊れたチップ） */          /* セクター（64 KB）ごとの保護（ビット n = セクター n） */
+    int gbProgFail;
+    int gbDataPoll;           /* 1：標準品の答え方（書いているあいだビット 7 は反対、終わると値。途中の F0 は受け付けない） */
+    int gbBusy;               /* 書き終わるまでの読み出し回数 */
+    uint32_t gbBusyAddr; uint8_t gbBusyVal;           /* 1：書いても中身が変わらない（壊れたチップ） */          /* セクター（64 KB）ごとの保護（ビット n = セクター n） */
     uint32_t gbFlashBad;      /* 書く・消す命令（AA 55 A0 / 80）が来た回数（0 でなければいけない） */
     uint32_t gb77;            /* 地図の命令が来た回数 */
     uint32_t resets;          /* /RES を入れた回数 */
