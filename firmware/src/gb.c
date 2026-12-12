@@ -650,8 +650,19 @@ uint8_t gb_begin_flash(uint32_t start, uint32_t len) {
 static uint8_t write_flash(uint32_t addr, const uint8_t *data, uint16_t len, uint16_t *mismatch) {
     if (!ws.active || !ws.flash) return MRP1_E_ORDER;
     if (addr != ws.next || (len % MRP1_FLASH_PAGE) || len > ws.total - addr) { ws.active = 0; return MRP1_E_ORDER; }
-    gbm_open(); gbm_cmd(0x04); gbm_cmd(0x10);
+    /* 書いてよいカートだと、積極的に分かったときだけ書く（見分けがつかなければ書かない側に倒す）：
+       ヘッダーで GB メモリと見分けたうえで、①隠し窓を開けると窓のしるし（0120 = 21、0125〜0127 = 87 78 5A）が見え、
+       ②フラッシュの ID がメーカー C2・品番 89（2026-12-12 に実機で読んだ値）であること */
+    gbm_open();
     uint8_t rc = MRP1_OK;
+    if (hal_gb_read(0x0120) != 0x21 || hal_gb_read(0x0125) != 0x87 || hal_gb_read(0x0126) != 0x78 || hal_gb_read(0x0127) != 0x5A)
+        rc = MRP1_E_UNSUPPORTED;
+    gbm_cmd(0x04); gbm_cmd(0x10);
+    if (rc == MRP1_OK) {
+        uint8_t mk = 0, dv = 0;
+        (void)flashid_at((uint8_t)((addr >> 14) | 1), &mk, &dv);
+        if (mk != 0xC2 || dv != 0x89) rc = MRP1_E_UNSUPPORTED;
+    }
     uint16_t bad = 0;
     for (uint16_t o = 0; o < len && rc == MRP1_OK; o = (uint16_t)(o + MRP1_FLASH_PAGE))
         rc = flash_page(addr + o, data + o, &bad);

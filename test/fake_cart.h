@@ -66,6 +66,8 @@ typedef struct FakeCart {
     int gbMbcOff;             /* 10：MBC のレジスタを切った（書き込みがフラッシュの命令になる） */
     int gbFlashStep, gbFlashMode, gbHidden77;   /* フラッシュの命令の途中・0 読む 1 ID 2 隠れた地図 */
     uint8_t gbMap[256];       /* 隠れた地図 */
+    uint8_t gbDevice;         /* ID の品番（実機は 0x89） */
+    uint8_t gbNoSig;          /* 1：窓のしるしが見えない（G-MMC1 ではないカート） */
     uint8_t gbMaker;          /* ID のメーカー（Macronix = 0xC2） */
     uint8_t gbIdA14Only;      /* 1：命令の番地を A0〜A14 だけでなく全部見る（上のビットが 0 でないと ID 読みに入らない） */
     uint16_t gbProt;

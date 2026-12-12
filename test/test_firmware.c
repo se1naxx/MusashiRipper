@@ -468,6 +468,14 @@ static void t_gbmem_w1(void) {
     CHECK(fk.gbFlashMode == 0 && !fk.gbMbcOff && !fk.gbAll && !fk.gbMmcOn, "W1：止めたあとも元どおり");
     fk.gbProgFail = 0;
 
+    /* ヘッダーは GB メモリでも、窓のしるしや ID が違えば書かない（見分けがつかなければ書かない側） */
+    gbmem_fresh(); memcpy(img, fk.rom, 0x100000); fk.gbNoSig = 1;
+    CHECK(mrp1c_write_flash(&C, 0x60000, data, 0x80, &wr, &bad, 0) == MRP1_E_UNSUPPORTED && fk.gbTriggers == 0, "W1：窓のしるしが見えなければ書かない");
+    gbmem_fresh(); fk.gbDevice = 0x88;
+    CHECK(mrp1c_write_flash(&C, 0x60000, data, 0x80, &wr, &bad, 0) == MRP1_E_UNSUPPORTED && fk.gbTriggers == 0, "W1：品番が 89 でなければ書かない");
+    gbmem_fresh(); fk.gbMaker = 0x01;
+    CHECK(mrp1c_write_flash(&C, 0x60000, data, 0x80, &wr, &bad, 0) == MRP1_E_UNSUPPORTED && fk.gbTriggers == 0, "W1：メーカーが C2 でなければ書かない");
+    CHECK(memcmp(img, fk.rom, 0x100000) == 0 && fk.gbFlashMode == 0 && !fk.gbMbcOff && !fk.gbMmcOn, "W1：断ったときは何も書かず、元どおり");
     /* GB メモリ以外には書かない */
     fk_make_rom(FK_MBC5, 0x19, 0x04, 0x00, "SOME GAME"); connect_gb();
     CHECK(mrp1c_write_flash(&C, 0x60000, data, 0x80, &wr, &bad, 0) == MRP1_E_UNSUPPORTED, "W1：GB メモリ以外には書かない");

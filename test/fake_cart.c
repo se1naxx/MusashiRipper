@@ -71,7 +71,7 @@ void fk_make_rom(int kind, uint8_t type, uint8_t romCode, uint8_t ramCode, const
     if (kind == FK_TAMA5) { fk.ramSize = 0; for (int k = 0; k < 32; k++) fk.t5Ram[k] = (uint8_t)mix((uint32_t)k + 991); }
     if (kind == FK_MBC7) fk.ramSize = 0;
     if (kind == FK_GBMEM) {
-        fk.ramSize = 131072; fk.gbMaker = 0xC2; fk.gbProt = 0x0003;
+        fk.ramSize = 131072; fk.gbMaker = 0xC2; fk.gbDevice = 0x89; fk.gbProt = 0x0003;
         for (int k = 0; k < 256; k++) fk.gbMap[k] = (uint8_t)mix((uint32_t)k + 4242);
         fk.gbMap[0] = 0xA8; fk.gbMap[1] = 0; fk.gbMap[2] = 0; fk.gbMap[0x7F] = 0;
     }
@@ -147,12 +147,12 @@ uint8_t hal_gb_read(uint16_t a) {
     if (fk.kind == FK_MMM01) return fk.rom[mm_rom_bank(a >= 0x4000) * 0x4000 + (a & 0x3FFF)];
     if (fk.kind == FK_GBMEM && fk.gbFlashMode == 1) {   /* ID を読む：下 2 ビットで メーカー・品番・保護 */
         uint32_t fa = a < 0x4000 ? a : ((fk.bank1 & 0x3F) * 0x4000u + (a - 0x4000u));
-        switch (fa & 3) { case 0: return fk.gbMaker; case 1: return 0x89; case 2: return (fk.gbProt >> (fa >> 16)) & 1; default: return 0; }
+        switch (fa & 3) { case 0: return fk.gbMaker; case 1: return fk.gbDevice; case 2: return (fk.gbProt >> (fa >> 16)) & 1; default: return 0; }
     }
     if (fk.kind == FK_GBMEM && fk.gbFlashMode == 2) return fk.gbMap[a & 0xFF];
     if (fk.kind == FK_GBMEM && fk.gbFlashMode == 4) return 0x80;   /* 書き終わった（状態を読む） */
     if (fk.kind == FK_GBMEM && fk.gbFlashMode == 3) return 0x00;   /* バッファの途中 */
-    if (fk.kind == FK_GBMEM && fk.gbMmcOn && a >= 0x0120 && a <= 0x013F) {
+    if (fk.kind == FK_GBMEM && fk.gbMmcOn && !fk.gbNoSig && a >= 0x0120 && a <= 0x013F) {
         static const uint8_t fixed[8] = { 0x21, 0, 0, 0, 0, 0x87, 0x78, 0x5A };
         return a < 0x0128 ? fixed[a - 0x0120] : (a == 0x013F ? 0xA5 : 0x00);
     }
