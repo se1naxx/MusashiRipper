@@ -448,11 +448,21 @@ static void t_gbmem_w1(void) {
         fk.gbDataPoll = 0;
     }
     gbmem_fresh(); mrp1c_write_flash(&C, 0x60000, data, 0x8000, &wr, &bad, 0);
-    /* もう一度同じ場所：FF ではないので書かない */
-    uint32_t pages = fk.gbProgPages;
+    /* もう一度同じ場所・同じ中身：書かずに成功（命令も送らない） */
+    uint32_t pages = fk.gbProgPages, trig = fk.gbTriggers;
     memcpy(img, fk.rom, 0x100000);
-    rc = mrp1c_write_flash(&C, 0x60000, data, 0x80, &wr, &bad, 0);
-    CHECK(rc == MRP1_E_RANGE && wr == 0 && fk.gbProgPages == pages && memcmp(img, fk.rom, 0x100000) == 0, "W1：空きでないところには書かない（%d）", rc);
+    rc = mrp1c_write_flash(&C, 0x60000, data, 0x8000, &wr, &bad, 0);
+    CHECK(rc == 0 && wr == 0x8000 && fk.gbTriggers == trig && memcmp(img, fk.rom, 0x100000) == 0, "W1：同じ中身なら書かずに済ませる（%d）", rc);
+    /* 同じ場所・違う中身：FF でも同じでもないので書かない */
+    uint8_t other[0x80]; memset(other, 0x5A, sizeof other);
+    rc = mrp1c_write_flash(&C, 0x60000, other, 0x80, &wr, &bad, 0);
+    CHECK(rc == MRP1_E_RANGE && wr == 0 && fk.gbProgPages == pages && memcmp(img, fk.rom, 0x100000) == 0, "W1：空きでも同じでもないところには書かない（%d）", rc);
+    /* 試し書き 1・2 のあとに全部：書いてあるページは飛ばし、残りだけ書く */
+    gbmem_fresh();
+    CHECK(mrp1c_write_flash(&C, 0x64000, data + 0x4000, 0x80, &wr, &bad, 0) == 0, "試し書き 1（奇数のバンク）");
+    CHECK(mrp1c_write_flash(&C, 0x60000, data, 0x80, &wr, &bad, 0) == 0, "試し書き 2（偶数のバンク）");
+    rc = mrp1c_write_flash(&C, 0x60000, data, 0x8000, &wr, &bad, 0);
+    CHECK(rc == 0 && memcmp(fk.rom + 0x60000, data, 0x8000) == 0 && fk.gbTriggers == 256 && fk.gbProgOverwrite == 0, "試し書きのあと全部：残り 254 ページだけ書く（%d、%u）", rc, fk.gbTriggers);
 
     /* W1a：奇数のバンクに 128 バイトだけ（バンクを切り替えない道） */
     gbmem_fresh(); memcpy(img, fk.rom, 0x100000);

@@ -604,7 +604,7 @@ uint8_t gb_read(uint8_t space, uint32_t addr, uint16_t len, uint8_t *out) {
      書いているあいだはビット 7 が 0、終わると 1。終わったら F0 を 2 回。
    守り（ファームが自分で守る。パソコン側の間違いでも破らない）：
    - 番地はブロック 3（0x60000）以上だけ。128 バイト単位
-   - 書く前にその 128 バイトを読み、全部 FF でなければ書かない（消す命令は入れていない）
+   - 書く前にその 128 バイトを読み、もう同じ中身なら書かずに済ませ、全部 FF でもなければ書かない（消す命令は入れていない）
    - 書き込み保護を外す命令（窓の 0A・02）は送らない。消す（80）・保護を変える（60）・地図（77）の命令も送らない
    - 書いたらすぐ読み戻して比べる。違ったら、その場で止める（残りは書かない）
    命令の番地：5555 には A14 = 1 が要る（A14 はバンクの最下位ビット）。だから命令は奇数のバンクで送り、
@@ -615,8 +615,14 @@ static uint8_t flash_page(uint32_t fa, const uint8_t *d, uint16_t *bad) {
     uint16_t cpu = (uint16_t)(0x4000 + (fa & 0x3FFF));
     *bad = 0;
     gbm_bank(bank);
-    for (uint8_t i = 0; i < MRP1_FLASH_PAGE; i++)
-        if (hal_gb_read((uint16_t)(cpu + i)) != 0xFF) return MRP1_E_RANGE;   /* 空きではない：書かない */
+    uint8_t blank = 1, same = 1;
+    for (uint8_t i = 0; i < MRP1_FLASH_PAGE; i++) {
+        uint8_t v = hal_gb_read((uint16_t)(cpu + i));
+        if (v != 0xFF) blank = 0;
+        if (v != d[i]) same = 0;
+    }
+    if (same) return MRP1_OK;              /* もう同じ中身（試し書きのあと・途中で止まったあと）：書かずに済ませる */
+    if (!blank) return MRP1_E_RANGE;       /* 空きでも同じでもない：書かない */
     if (!(bank & 1)) gbm_bank((uint8_t)(bank | 1));
     fw(0x5555, 0xAA); fw(0x2AAA, 0x55); fw(0x5555, 0xA0);
     if (!(bank & 1)) gbm_bank(bank);
