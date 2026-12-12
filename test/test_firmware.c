@@ -533,8 +533,10 @@ static void t_huc(void) {
         rc = mrp1c_read(&C, MRP1_SPACE_SAVE, 0x5FF0, 32, buf, 0);
         CHECK(rc == 0 && memcmp(buf, fk.ram + 0x5FF0, 32) == 0, "%s：バンクの境目をまたいで読む", hc[i].name);
         if (hc[i].kind == FK_HUC1) CHECK(mrp1c_read(&C, MRP1_SPACE_RTC, 0, 5, buf, 0) == MRP1_E_UNSUPPORTED, "%s：時計はない", hc[i].name);
-        uint8_t b[6] = { MRP1_SPACE_SAVE, MRP1_MODE_WRITE, 0x00, 0x80, 0, 0 };
-        CHECK(mrp1c_call(&C, MRP1_BEGIN, b, 6, 500) == MRP1_E_UNSUPPORTED, "%s：セーブの書き戻しはまだ断る", hc[i].name);
+        if (hc[i].kind == FK_HUC1) {
+            uint8_t b[6] = { MRP1_SPACE_SAVE, MRP1_MODE_WRITE, 0x00, 0x80, 0, 0 };
+            CHECK(mrp1c_call(&C, MRP1_BEGIN, b, 6, 500) == MRP1_E_UNSUPPORTED, "%s：セーブの書き戻しはまだ断る", hc[i].name);
+        }
         mrp1c_abort(&C);
         fk_now_ms += 3100; mrp1_tick(fk_now_ms);
         CHECK(fk.irSelects == 0, "%s：赤外線を一度も選ばない（%u）", hc[i].name, fk.irSelects);
@@ -542,6 +544,30 @@ static void t_huc(void) {
         CHECK(fk.ramWrites == 0 && fk.hucIgnoredWrites == 0, "%s：セーブに一度も書かない（%u、%u）", hc[i].name, fk.ramWrites, fk.hucIgnoredWrites);
         CHECK(fk.csMisuse == 0, "%s：/CS を下げずに A000-BFFF を触っていない", hc[i].name);
     }
+}
+
+/* HuC3 のセーブの書き戻し：0x0000 ← 0xA（読み書き）のときだけ書き、時計・赤外線は選ばない。終わったら 0x0 に戻す */
+static void t_huc3_save_write(void) {
+    fk_make_rom(FK_HUC3, 0xFE, 0x05, 0x03, "ROBOPON");
+    connect_gb();
+    static uint8_t data[32768];
+    for (int i = 0; i < 32768; i++) data[i] = (uint8_t)(i * 13 + (i >> 9) + 5);
+    uint32_t bad = 99;
+    uint8_t nib[256]; memcpy(nib, fk.h3Nib, 256);
+    int rc = mrp1c_write_save(&C, data, 32768, &bad, 0);
+    CHECK(rc == 0 && bad == 0 && memcmp(fk.ram, data, 32768) == 0, "HuC3：セーブ 32 KB を書き戻す（%d、%u）", rc, bad);
+    CHECK(fk.hucRwSelects > 0 && fk.irSelects == 0 && fk.hucRtcSelects == 0, "HuC3：読み書きだけを選ぶ（時計・赤外線は選ばない）");
+    CHECK(fk.h3TimeWrites == 0 && memcmp(nib, fk.h3Nib, 256) == 0, "HuC3：時計には触らない");
+    CHECK(fk.hucMode == 0x00, "HuC3：終わったら「読むだけ」に戻す（%X）", fk.hucMode);
+    CHECK(fk.csMisuse == 0, "HuC3：/CS を下げずに A000-BFFF を触っていない");
+    rc = mrp1c_read(&C, MRP1_SPACE_SAVE, 0, 32768, buf, 0);
+    CHECK(rc == 0 && memcmp(buf, data, 32768) == 0, "HuC3：読み戻すと同じ");
+    rc = mrp1c_read(&C, MRP1_SPACE_RTC, 0, 256, buf, 0);
+    CHECK(rc == 0, "HuC3：書き戻したあとも時計が読める（%d）", rc);
+    /* 大きさが違うのは断る */
+    uint8_t b[6] = { MRP1_SPACE_SAVE, MRP1_MODE_WRITE, 0x00, 0x40, 0, 0 };
+    CHECK(mrp1c_call(&C, MRP1_BEGIN, b, 6, 500) == MRP1_E_RANGE, "HuC3：大きさが違えば断る");
+    mrp1c_abort(&C);
 }
 
 /* HuC3 の時計：命令 0x60 で時刻を $00〜$05 に写し、場所 0 から 256 ニブルを読む。時計を変える命令は送らない */
@@ -648,6 +674,7 @@ int main(void) {
     t_gbmem();
     t_tama5();
     t_huc();
+    t_huc3_save_write();
     t_huc3_rtc();
     t_mmm01();
     t_power();
