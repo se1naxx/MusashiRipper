@@ -107,6 +107,11 @@ int mrp1c_select(Mrp1Client *c, uint8_t system) {
 
 int mrp1c_gb_info(Mrp1Client *c, Mrp1GbInfo *gi) {
     int rc = mrp1c_call(c, MRP1_CART_INFO, 0, 0, mrp1c_timeouts.reply);
+    if (rc == MRP1_E_NO_CART && c->respLen >= 81) {   /* 1.1.0 以降：読めなかったヘッダーもついてくる */
+        for (uint16_t i = 0; i < MRP1_GB_HEADER_LEN; i++) gi->header[i] = c->resp[1 + i];
+        gi->mapper = MRP1_GB_UNSUPPORTED; gi->romSize = gi->saveSize = 0; gi->flags = 0x80;   /* 0x80 = ヘッダーだけある */
+        return rc;
+    }
     if (rc != MRP1_OK) return rc;
     if (c->respLen < 91) return MRP1C_E_PROTOCOL;
     for (uint16_t i = 0; i < MRP1_GB_HEADER_LEN; i++) gi->header[i] = c->resp[1 + i];
