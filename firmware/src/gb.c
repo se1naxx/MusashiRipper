@@ -592,11 +592,13 @@ static uint8_t read_rtc(uint32_t addr, uint16_t len, uint8_t *out) {
 
 /* ------------------------------------------------------------------ 口 */
 
+static uint8_t observe_map(uint32_t addr, uint16_t len, uint8_t *out);
 uint8_t gb_read(uint8_t space, uint32_t addr, uint16_t len, uint8_t *out) {
     uint8_t rc = need_cart(); if (rc) return rc;
     if (space == MRP1_SPACE_ROM) { if (ws.active) return MRP1_E_ORDER; return read_rom(addr, len, out); }
     if (space == MRP1_SPACE_RTC) { if (ws.active) return MRP1_E_ORDER; return read_rtc(addr, len, out); }
     if (space == MRP1_SPACE_MAP) { if (ws.active) return MRP1_E_ORDER; return read_map(addr, len, out); }
+    if (space == MRP1_SPACE_MAPOBS) { if (ws.active) return MRP1_E_ORDER; return observe_map(addr, len, out); }
     if (space == MRP1_SPACE_FLASHID) { if (ws.active) return MRP1_E_ORDER; return read_flashid(addr, len, out); }
     if (space != MRP1_SPACE_SAVE) return MRP1_E_UNSUPPORTED;
     if (ws.active) return MRP1_E_ORDER;
@@ -822,6 +824,46 @@ static uint8_t write_map(uint32_t addr, const uint8_t *d, uint16_t len, uint16_t
     gbm_cmd(0x11);
     gbm_exit();
     *mismatch = bad;
+    return rc;
+}
+
+/* ---- GB メモリ：地図の命令への答えを見る（読むだけ。2026-12-13 ステップ 1 の非破壊観測） ----
+   書く・消す・保護を変える命令は送らない。送るのは、地図を読む命令（対照）と、地図の前置きだけ。
+   前置きのあとは F0 で読む状態に戻す（F0 は 0000 への書き込みで、命令の番地 5555 ではないので、別の命令にはならない）。
+   読み方は地図を読むとき（read_map）と同じ窓・条件。 */
+static const uint16_t obs_at[8] = { 0x0000, 0x0001, 0x0002, 0x0003, 0x007F, 0x0104, 0x4000, 0x5555 };
+static void obs_read(uint8_t *o) { for (uint8_t i = 0; i < 8; i++) o[i] = hal_gb_read(obs_at[i]); }
+static uint8_t observe_map(uint32_t addr, uint16_t len, uint8_t *out) {
+    if (gb_cart.mapper != MRP1_GB_GBMEM) return MRP1_E_UNSUPPORTED;
+    if (addr != 0 || len != MRP1_MAPOBS_LEN) return MRP1_E_RANGE;
+    for (uint8_t i = 0; i < MRP1_MAPOBS_LEN; i++) out[i] = 0;
+    gbm_open();
+    uint8_t rc = MRP1_OK;
+    if (hal_gb_read(0x0120) != 0x21 || hal_gb_read(0x0125) != 0x87 || hal_gb_read(0x0126) != 0x78 || hal_gb_read(0x0127) != 0x5A)
+        rc = MRP1_E_UNSUPPORTED;
+    gbm_cmd(0x04); gbm_cmd(0x10);
+    if (rc == MRP1_OK) {
+        fw(0x5555, 0xAA); fw(0x2AAA, 0x55); fw(0x5555, 0x90);
+        uint8_t mk = hal_gb_read(0x0000), dv = hal_gb_read(0x0001);
+        fw(0x0000, 0xF0);
+        if (mk != 0xC2 || dv != 0x89) rc = MRP1_E_VERIFY;   /* 思ったフラッシュではない：命令は送らない */
+    }
+    if (rc == MRP1_OK) {
+        obs_read(out + 0);                                         /* 段 0：ふだんの読み */
+        fw(0x5555, 0xAA); fw(0x2AAA, 0x55); fw(0x5555, 0x77);
+        fw(0x5555, 0xAA); fw(0x2AAA, 0x55); fw(0x5555, 0x77);
+        obs_read(out + 8);                                         /* 段 1：地図を読む命令のあと（対照：読みが状態に追いつくか） */
+        fw(0x0000, 0xF0);
+        fw(0x5555, 0xAA); fw(0x2AAA, 0x55); fw(0x5555, 0x60);
+        obs_read(out + 16);                                        /* 段 2：地図の前置きだけを送ったあと */
+        fw(0x0000, 0xF0); fw(0x0000, 0xF0);
+        obs_read(out + 24);                                        /* 段 3：F0 で戻したあと */
+        uint8_t same = 1;
+        for (uint8_t i = 0; i < 8; i++) if (out[24 + i] != out[i]) same = 0;
+        out[32] = same; out[33] = 1;
+    }
+    gbm_cmd(0x11);
+    gbm_exit();
     return rc;
 }
 

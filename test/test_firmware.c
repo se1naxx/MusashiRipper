@@ -627,6 +627,29 @@ static void t_gbmem_w2(void) {
     CHECK(rc == MRP1_E_VERIFY && bad == 2 && C.map.valid && C.map.entry == 2 && C.map.rb[0] == 0xFF && C.map.rb[1] == 0x0C && C.map.rb[2] == 0xFF,
           "W2 記録：一部だけ変わった形が読み戻しで分かる（%d、%u）", rc, bad);
     fk.gbMapOnly = 0;
+    /* ステップ 1 の非破壊観測：書かない・消さない・保護を変えない。対照（地図を読む命令）は地図の値が見え、戻したあとはふだんに戻る */
+    gbmem_fresh(); gbmem_map_like_rico(); memcpy(before, fk.gbMap, 256);
+    { uint8_t ob[34]; uint8_t img2[0x400];
+      for (int i = 0; i < 0x400; i++) img2[i] = fk.rom[i * 0x400];
+      rc = mrp1c_read(&C, MRP1_SPACE_MAPOBS, 0, 34, ob, 0);
+      CHECK(rc == 0 && ob[33] == 1 && ob[32] == 1, "観測：読めて、戻したあとはふだんと同じ（%d、%u）", rc, ob[32]);
+      CHECK(ob[8] == 0xA8 && ob[9] == 0x00 && ob[11] == 0x2C && ob[12] == 0x00, "観測：対照（地図を読む命令）のあとは地図の値が見える（%02X %02X %02X）", ob[8], ob[9], ob[11]);
+      CHECK(memcmp(ob + 16, ob, 8) == 0, "観測：状態を見せないチップでは、前置きのあともふだんの中身");
+      CHECK(memcmp(before, fk.gbMap, 256) == 0 && fk.gbMapWrites == 0 && fk.gbMapErase == 0 && fk.gbUnprot == 0 && fk.gbFlashBad == 0 && fk.gbTriggers == 0,
+            "観測：地図は変わらない。書く・消す・保護を外す・ほかの命令は 0 回");
+      int same = 1; for (int i = 0; i < 0x400; i++) if (img2[i] != fk.rom[i * 0x400]) same = 0;
+      CHECK(same, "観測：本体（1 MB）も変わらない");
+      CHECK(fk.gbFlashMode == 0 && !fk.gbFlashStep && !fk.gbPre60 && !fk.gbMbcOff && !fk.gbMmcOn, "観測：終わったら元どおり"); }
+    /* 前置きで状態を見せるチップ：段 2 だけ違う値が見える */
+    gbmem_fresh(); gbmem_map_like_rico(); fk.gbPre60Show = 1;
+    { uint8_t ob[34];
+      rc = mrp1c_read(&C, MRP1_SPACE_MAPOBS, 0, 34, ob, 0);
+      CHECK(rc == 0 && ob[16] == 0x80 && ob[21] == 0x80 && ob[32] == 1, "観測：前置きを受け付けて状態を見せるチップなら、段 2 で違う値が見える（%02X）", ob[16]); }
+    fk.gbPre60Show = 0;
+    /* GB メモリ以外・ID が違うカートでは命令を送らない */
+    gbmem_fresh(); gbmem_map_like_rico(); fk.gbDevice = 0x88;
+    { uint8_t ob[34]; rc = mrp1c_read(&C, MRP1_SPACE_MAPOBS, 0, 34, ob, 0);
+      CHECK(rc == MRP1_E_VERIFY && fk.gb60 == 0 && fk.gb77 == 0, "観測：品番が違えば地図の命令は送らない（%d）", rc); }
     /* 窓のしるし・ID が違えば書かない */
     gbmem_fresh(); gbmem_map_like_rico(); fk.gbNoSig = 1;
     CHECK(mrp1c_write_map(&C, want, &bad) == MRP1_E_UNSUPPORTED && fk.gb60 == 0, "W2：窓のしるしが見えなければ書かない");

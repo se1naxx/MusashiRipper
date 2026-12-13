@@ -95,6 +95,7 @@ typedef struct FakeCart {
     int gbMapWrites;          /* 地図に書いた回数 */
     int gbMapErase;           /* 地図を消した回数（0 でなければいけない） */
     int gbUnprot;             /* ブロック 0 の保護を外した回数（W2 では 0 でなければいけない） */
+    int gbPre60Show;          /* 1：地図の前置きを受け付けたあと、読むと状態らしい値（0x80）を見せるチップ */
     int gbMapOnly;            /* 1 以上：地図のその位置（1 を足した値）の 1 バイトだけ書けるチップ（一部だけ変わる形） */
     int gbMapFail;            /* 1：地図に書いても中身が変わらないチップ */
     uint32_t gb77;            /* 地図の命令が来た回数 */
