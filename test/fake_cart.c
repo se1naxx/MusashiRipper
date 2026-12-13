@@ -151,6 +151,10 @@ uint8_t hal_gb_read(uint16_t a) {
         uint32_t fa = a < 0x4000 ? a : ((fk.bank1 & 0x3F) * 0x4000u + (a - 0x4000u));
         switch (fa & 3) { case 0: return fk.gbMaker; case 1: return fk.gbDevice; case 2: return (fk.gbProt >> (fa >> 16)) & 1; default: return 0; }
     }
+    if (fk.kind == FK_GBMEM && fk.gbFlashMode == 7) {   /* 遅いチップが地図を書いている途中：FF を返す。数えきったら書き終わる */
+        if (--fk.gbMapSlowLeft <= 0) { for (int i = 0; i < 128; i++) fk.gbMap[i] &= fk.gbMapSlowBuf[i]; fk.gbMapWrites++; fk.gbFlashMode = 0; }
+        return 0xFF;
+    }
     if (fk.kind == FK_GBMEM && fk.gbFlashMode == 2) return fk.gbMap[a & 0xFF];
     if (fk.kind == FK_GBMEM && fk.gbFlashMode == 4) {   /* 仮説の答え方：状態（途中は 00、終わると 80） */
         if (fk.gbBusy) { fk.gbBusy--; return 0x00; }
@@ -228,11 +232,18 @@ void hal_gb_write(uint16_t a, uint8_t v) {
                 return;
             }
             uint32_t fa = a < 0x4000 ? a : ((fk.bank1 & 0x3F) * 0x4000u + (a - 0x4000u));
+            if (fk.gbFlashMode == 7) {     /* 遅いチップが地図を書いている途中：F0 が来ると捨てる。ほかの書き込みは無視 */
+                if (v == 0xF0) { fk.gbF0Abort++; fk.gbFlashMode = 0; fk.gbFlashStep = 0; }
+                return;
+            }
             if (v == 0xF0 && fk.gbFlashMode != 3 && fk.gbFlashMode != 6) { fk.gbFlashStep = 0; fk.gbFlashMode = 0; fk.gbHidden77 = 0; fk.gbPre60 = 0; return; }
             if (fk.gbFlashMode == 6) {     /* 地図のバッファ（0000〜007F）。同じ位置への 2 回目で書き始める（W1 と同じ仮説）。F0 では書かない */
                 if (fa >= 0x80) { fk.gbFlashBad++; return; }
                 if (fk.gbBufCnt[fa] >= 1) {
                     if (v == 0xF0) { fk.gbF0Abort++; fk.gbFlashMode = 0; return; }
+                    if (fk.gbMapSlow && !fk.gbMapFail) {   /* 遅いチップ：すぐには書かない */
+                        memcpy(fk.gbMapSlowBuf, fk.gbBuf, 128); fk.gbMapSlowLeft = fk.gbMapSlow; fk.gbFlashMode = 7; return;
+                    }
                     if (fk.gbMapOnly) fk.gbMap[fk.gbMapOnly - 1] &= fk.gbBuf[fk.gbMapOnly - 1];
                     else if (!fk.gbMapFail) for (int i = 0; i < 128; i++) fk.gbMap[i] &= fk.gbBuf[i];
                     fk.gbMapWrites++;

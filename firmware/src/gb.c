@@ -741,6 +741,7 @@ static uint8_t write_flash(uint32_t addr, const uint8_t *data, uint16_t len, uin
    - 今の地図と違ってよいのは、項目 1〜7（03〜17）のうち今は FF の項目だけ（FF からビットを落とすだけ。消す必要がない）
    - 地図を消す（60 のあと 04）・保護を外す（60 のあと 40）・保護の窓（0A・02）は送らない
    - 書いたら地図を読み戻して 128 バイトを照合。違ったら止める */
+#define MAPW_WAIT 2000u   /* 地図の書き終わりを待つ回数（50 µs ごと、最長 100 ms） */
 static GbMapDiag md;
 const GbMapDiag *gb_map_diag(void) { return &md; }
 static void map_read(uint8_t *out, uint16_t len) {
@@ -796,12 +797,16 @@ static uint8_t write_map(uint32_t addr, const uint8_t *d, uint16_t len, uint16_t
             for (uint8_t i = 0; i < MRP1_MAPW_LEN; i++) if (i != k) fw(i, d[i]);
             fw((uint16_t)k, d[k]);
             fw((uint16_t)k, d[k]);
+            /* 書き終わりを待つ（W2 だけの待ち方：2026-12-13 の候補 6）。
+               W1 の待ち方は、読んだ値のビット 7 が 1 だとすぐ F0 を送る。地図の合図の位置はふだんの中身が FF なので、
+               合図の直後から F0 を送り続けることになり、地図の書き込みが本体より遅ければ、それで捨てている可能性がある。
+               地図では待つあいだ F0 を送らない。書いた値が読めるか、決まった時間（MAPW_WAIT×50 µs）たつまで読むだけ。
+               最後は今までどおり、F0 で読む状態に戻してから、読み戻しの照合だけで決める */
             uint16_t t;
-            for (t = 0; t < 4000; t++) {               /* 書き終わりを待つ（W1 と同じ待ち方。最後は照合だけで決める） */
+            for (t = 0; t < MAPW_WAIT; t++) {
                 uint8_t v = hal_gb_read((uint16_t)k);
                 if (md.npoll < 8) { md.alt[md.npoll] = hal_gb_read(0x0104); md.poll[md.npoll++] = v; }   /* 見るだけの記録 */
                 if (v == d[k]) break;
-                if (v & 0x80) { fw(0x0000, 0xF0); md.f0++; if (hal_gb_read((uint16_t)k) == d[k]) break; }
                 hal_delay_us(50);
             }
             md.polls = t;

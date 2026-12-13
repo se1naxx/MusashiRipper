@@ -627,6 +627,19 @@ static void t_gbmem_w2(void) {
     CHECK(rc == MRP1_E_VERIFY && bad == 2 && C.map.valid && C.map.entry == 2 && C.map.rb[0] == 0xFF && C.map.rb[1] == 0x0C && C.map.rb[2] == 0xFF,
           "W2 記録：一部だけ変わった形が読み戻しで分かる（%d、%u）", rc, bad);
     fk.gbMapOnly = 0;
+    /* 地図の書き込みが遅く、途中の F0 で捨てるチップ（候補 6）：待つあいだ F0 を送らないので書ける */
+    gbmem_fresh(); gbmem_map_like_rico(); fk.gbMapSlow = 40; memcpy(before, fk.gbMap, 256);
+    rc = mrp1c_write_map(&C, want, &bad);
+    { int chg2 = 0; for (int i = 0; i < 256; i++) if (fk.gbMap[i] != before[i]) chg2++;
+      CHECK(rc == 0 && bad == 0 && chg2 == 3 && fk.gbF0Abort == 0, "W2 待ち方：遅いチップでも途中で F0 を送らず、項目 2 の 3 バイトだけ変わる（%d、%d、捨て %d）", rc, chg2, fk.gbF0Abort); }
+    CHECK(C.map.ext && C.map.f0 == 0 && C.map.npoll == 8, "W2 待ち方：待つあいだ F0 は 0 回（%u）", C.map.f0);
+    CHECK(fk.gbMapErase == 0 && fk.gbUnprot == 0 && fk.gbBadCmds == 0, "W2 待ち方：消す・保護を外す・窓の命令は 0 回");
+    CHECK(fk.gbFlashMode == 0 && !fk.gbMbcOff && !fk.gbMmcOn, "W2 待ち方：終わったら元どおり");
+    /* 対照：最初から受け付けないチップ（保護など）では、待ち方を変えても成功したふりをしない */
+    gbmem_fresh(); gbmem_map_like_rico(); fk.gbMapSlow = 40; fk.gbMapFail = 1; memcpy(before, fk.gbMap, 256);
+    rc = mrp1c_write_map(&C, want, &bad);
+    CHECK(rc == MRP1_E_VERIFY && bad == 3 && memcmp(before, fk.gbMap, 256) == 0 && C.map.rb[0] == 0xFF, "W2 待ち方：受け付けないチップでは、照合で止まる（%d、%u）", rc, bad);
+    fk.gbMapSlow = 0; fk.gbMapFail = 0;
     /* 窓のしるし・ID が違えば書かない */
     gbmem_fresh(); gbmem_map_like_rico(); fk.gbNoSig = 1;
     CHECK(mrp1c_write_map(&C, want, &bad) == MRP1_E_UNSUPPORTED && fk.gb60 == 0, "W2：窓のしるしが見えなければ書かない");
