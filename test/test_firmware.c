@@ -429,12 +429,13 @@ static void t_gbmem_w1(void) {
 #endif
     rc = mrp1c_write_flash(&C, 0x60000, data, 0x8000, &wr, &bad, 0);
     CHECK(rc == 0 && wr == 0x8000 && bad == 0, "W1：32 KB をブロック 3 に書く（%d、%u、%u）", rc, wr, bad);
+    CHECK(C.flash.wrec && C.flash.wnpoll >= 1 && C.flash.wpolls < 4000, "W1 記録：最初に書いたページの待ち（回数 %u、値 %u 個、F0 %u）が答えに入る", C.flash.wpolls, C.flash.wnpoll, C.flash.wf0);
     CHECK(memcmp(fk.rom + 0x60000, data, 0x8000) == 0, "W1：書いた中身が合う（偶数のバンクも）");
     CHECK(memcmp(fk.rom, img, 0x60000) == 0 && memcmp(fk.rom + 0x68000, img + 0x68000, 0x98000) == 0, "W1：ほかの場所は 1 バイトも変わらない");
     CHECK(fk.gbProgPages == 256 && fk.gbTriggers == 256, "W1：128 バイト × 256 回（%u）", fk.gbProgPages);
     CHECK(fk.gbProgLow == 0 && fk.gbProtHit == 0 && fk.gbProgOverwrite == 0, "W1：ブロック 3 より前・保護・FF でないところには書かない");
     CHECK(fk.gbBadCmds == 0, "W1：書き込み保護を外す命令（0A・02）は送らない");
-    CHECK(fk.gbFlashBad == 0 && fk.gb77 == 0, "W1：消す・保護を変える・地図の命令は送らない");
+    CHECK(fk.gbFlashBad == 0 && fk.gb77 == 0 && fk.gb60 == 0 && fk.gbMapErase == 0 && fk.gbUnprot == 0, "W1：消す・保護を変える・地図の命令は送らない");
     CHECK(fk.gbFlashMode == 0 && !fk.gbMbcOff && !fk.gbAll && !fk.gbMmcOn, "W1：終わったら元どおり");
     rc = mrp1c_read(&C, MRP1_SPACE_ROM, 0, 0x8000, buf, 0);
     CHECK(rc == 0 && memcmp(buf, fk.rom, 0x8000) == 0, "W1：そのあとも ROM がふつうに読める");
@@ -551,6 +552,206 @@ static void t_gbmem_w1(void) {
     /* GB メモリ以外には書かない */
     fk_make_rom(FK_MBC5, 0x19, 0x04, 0x00, "SOME GAME"); connect_gb();
     CHECK(mrp1c_write_flash(&C, 0x60000, data, 0x80, &wr, &bad, 0) == MRP1_E_UNSUPPORTED, "W1：GB メモリ以外には書かない");
+}
+
+/* W2：隠れた地図の FF の項目に足す（仮想空間。書き方は nocash の報告の仮説） */
+static void gbmem_map_like_rico(void) {
+    static const uint8_t ten[10] = { 0x01, 0x00, 0x30, 0x40, 0x00, 0x03, 0x24, 0x09, 0x10, 0x58 };
+    memset(fk.gbMap, 0xFF, 256);
+    fk.gbMap[0] = 0xA8; fk.gbMap[1] = 0x00; fk.gbMap[2] = 0x00;   /* 項目 0：メニュー */
+    fk.gbMap[3] = 0x2C; fk.gbMap[4] = 0x04; fk.gbMap[5] = 0x00;   /* 項目 1：カービィ */
+    memcpy(fk.gbMap + 0x6E, ten, 10);
+    fk.gbMap[0x7E] = 0x00; fk.gbMap[0x7F] = 0x00;
+}
+static void t_gbmem_w2(void) {
+    uint8_t want[128], before[256], img[0x400]; uint32_t bad = 0; int rc;
+    gbmem_fresh(); gbmem_map_like_rico(); fk.gbProt = 0x0003;
+    memcpy(want, fk.gbMap, 128); want[6] = 0x00; want[7] = 0x0C; want[8] = 0x00;   /* 項目 2：テトリス（MBC なし、32 KB、ブロック 3） */
+    memcpy(before, fk.gbMap, 256);
+#ifdef MR_CHIBI
+    rc = mrp1c_write_map(&C, want, &bad);
+    CHECK(rc == MRP1_E_UNSUPPORTED && fk.gb60 == 0 && memcmp(before, fk.gbMap, 256) == 0, "W2：チビは断る（%d）", rc);
+    return;
+#endif
+    for (int i = 0; i < 0x400; i++) img[i] = fk.rom[i * 0x400];
+    rc = mrp1c_write_map(&C, want, &bad);
+    CHECK(rc == 0 && bad == 0 && memcmp(fk.gbMap, want, 128) == 0, "W2：項目 2 にテトリスを足す（%d、%u）", rc, bad);
+    CHECK(memcmp(fk.gbMap + 128, before + 128, 128) == 0, "W2：地図の後半は変わらない");
+    int chg = 0; for (int i = 0; i < 128; i++) if (fk.gbMap[i] != before[i]) chg++;
+    CHECK(chg == 3 && fk.gbMap[0x6E] == 0x01 && fk.gbMap[0x77] == 0x58 && fk.gbMap[0x7F] == 0x00, "W2：変わったのは項目 2 の 3 バイトだけ（%d）。10 バイトと終わりはそのまま", chg);
+    CHECK(fk.gbMapWrites == 1 && fk.gb60 == 1, "W2：地図に 1 回書いた");
+    CHECK(C.map.valid && C.map.entry == 2 && C.map.rb[0] == 0x00 && C.map.rb[1] == 0x0C && C.map.rb[2] == 0x00,
+          "W2 記録：変えた項目 2 と、その読み戻し 3 バイトが答えに入る（%u）", C.map.entry);
+    CHECK(C.map.npoll >= 1 && C.map.npoll <= 8, "W2 記録：待つあいだの値を記録した（%u 回）", C.map.npoll);
+    CHECK(fk.gbMapErase == 0, "W2：地図を消す命令（60 のあと 04）は 0 回");
+    CHECK(fk.gbUnprot == 0 && fk.gbProt == 0x0003, "W2：ブロック 0 の保護を外す命令（60 のあと 40）は 0 回。保護はそのまま");
+    CHECK(fk.gbBadCmds == 0 && fk.gbFlashBad == 0 && fk.gbTriggers == 0, "W2：保護の窓（0A・02）・本体を書く・ほかの命令は 0 回");
+    int same = 1; for (int i = 0; i < 0x400; i++) if (img[i] != fk.rom[i * 0x400]) same = 0;
+    CHECK(same, "W2：本体（1 MB）は変わらない");
+    CHECK(fk.gbFlashMode == 0 && !fk.gbMbcOff && !fk.gbAll && !fk.gbMmcOn, "W2：終わったら元どおり");
+    rc = mrp1c_read(&C, MRP1_SPACE_MAP, 0, 128, buf, 0);
+    CHECK(rc == 0 && memcmp(buf, want, 128) == 0, "W2：そのあと地図をふつうに読める");
+    /* もう同じ地図：命令を送らずに済ませる */
+    rc = mrp1c_write_map(&C, want, &bad);
+    CHECK(rc == 0 && fk.gb60 == 1 && fk.gbMapWrites == 1, "W2：同じ地図なら書かずに済ませる（%d）", rc);
+    CHECK(C.map.valid && C.map.entry == 0xFF && C.map.npoll == 0, "W2 記録：書かなかったときは、項目なし・値なし");
+    /* 断る：FF でない項目・項目 0・10 バイト・終わり・項目のあと */
+    static const struct { int at; uint8_t v; const char *why; } ng[] = {
+        { 4, 0x08, "カービィの項目（FF でない）" }, { 0, 0x28, "メニューの項目 0" }, { 0x70, 0x20, "10 バイト" },
+        { 0x7F, 0x01, "終わりの値" }, { 0x7E, 0x01, "終わりの前" }, { 0x40, 0x00, "項目 7 のあと（FF の場所）" } };
+    for (unsigned n = 0; n < sizeof ng / sizeof ng[0]; n++) {
+        uint8_t w2[128]; memcpy(w2, want, 128); w2[ng[n].at] = ng[n].v;
+        memcpy(before, fk.gbMap, 256); int g = fk.gb60;
+        rc = mrp1c_write_map(&C, w2, &bad);
+        CHECK(rc == MRP1_E_RANGE && fk.gb60 == g && memcmp(before, fk.gbMap, 256) == 0, "W2：%s を変えるなら書かない（%d）", ng[n].why, rc);
+    }
+    /* 2 本目（項目 3）も足せる */
+    { uint8_t w3[128]; memcpy(w3, want, 128); w3[9] = 0x2C; w3[10] = 0x10; w3[11] = 0x00;
+      rc = mrp1c_write_map(&C, w3, &bad);
+      CHECK(rc == 0 && memcmp(fk.gbMap, w3, 128) == 0 && fk.gbMapErase == 0, "W2：次の FF の項目（項目 3）にも足せる（%d）", rc); }
+    /* 地図の形がおかしい（7F が 00 でない）なら書かない */
+    gbmem_fresh(); gbmem_map_like_rico(); fk.gbMap[0x7F] = 0x01; memcpy(before, fk.gbMap, 256);
+    { uint8_t w4[128]; memcpy(w4, fk.gbMap, 128); w4[6] = 0; w4[7] = 0x0C; w4[8] = 0;
+      CHECK(mrp1c_write_map(&C, w4, &bad) == MRP1_E_RANGE && fk.gb60 == 0 && memcmp(before, fk.gbMap, 256) == 0, "W2：地図の形がおかしければ書かない"); }
+    /* 書いても変わらないチップ：照合で止める */
+    gbmem_fresh(); gbmem_map_like_rico(); fk.gbMapFail = 1; memcpy(before, fk.gbMap, 256);
+    rc = mrp1c_write_map(&C, want, &bad);
+    CHECK(rc == MRP1_E_VERIFY && bad == 3 && memcmp(before, fk.gbMap, 256) == 0 && C.flash.failAddr == 0, "W2：照合が合わなければ止める（%d、%u）", rc, bad);
+    CHECK(C.map.valid && C.map.entry == 2 && C.map.rb[0] == 0xFF && C.map.rb[1] == 0xFF && C.map.rb[2] == 0xFF,
+          "W2 記録：効かなかったときは、項目 2 の読み戻しが FF のままと分かる");
+    CHECK(C.map.ext && C.map.npoll >= 1 && C.map.f0 <= C.map.polls + 1, "W2 記録：直前の読み・0104・F0 の回数も答えに入る（待ち %u、F0 %u、直前 %02X %02X）", C.map.polls, C.map.f0, C.map.pre7F, C.map.pre104);
+    CHECK(fk.gbFlashMode == 0 && !fk.gbMbcOff && !fk.gbMmcOn && fk.gbMapErase == 0, "W2：止めたあとも元どおり。消さない");
+    fk.gbMapFail = 0;
+    /* 一部だけ変わるチップ：照合で止め、読み戻しで一部だけと分かる */
+    gbmem_fresh(); gbmem_map_like_rico(); fk.gbMapOnly = 7 + 1;
+    rc = mrp1c_write_map(&C, want, &bad);
+    CHECK(rc == MRP1_E_VERIFY && bad == 2 && C.map.valid && C.map.entry == 2 && C.map.rb[0] == 0xFF && C.map.rb[1] == 0x0C && C.map.rb[2] == 0xFF,
+          "W2 記録：一部だけ変わった形が読み戻しで分かる（%d、%u）", rc, bad);
+    fk.gbMapOnly = 0;
+    /* ステップ 1 の非破壊観測：書かない・消さない・保護を変えない。対照（地図を読む命令）は地図の値が見え、戻したあとはふだんに戻る */
+    gbmem_fresh(); gbmem_map_like_rico(); memcpy(before, fk.gbMap, 256);
+    { uint8_t ob[34]; uint8_t img2[0x400];
+      for (int i = 0; i < 0x400; i++) img2[i] = fk.rom[i * 0x400];
+      rc = mrp1c_read(&C, MRP1_SPACE_MAPOBS, 0, 34, ob, 0);
+      CHECK(rc == 0 && ob[33] == 1 && ob[32] == 1, "観測：読めて、戻したあとはふだんと同じ（%d、%u）", rc, ob[32]);
+      CHECK(ob[8] == 0xA8 && ob[9] == 0x00 && ob[11] == 0x2C && ob[12] == 0x00, "観測：対照（地図を読む命令）のあとは地図の値が見える（%02X %02X %02X）", ob[8], ob[9], ob[11]);
+      CHECK(memcmp(ob + 16, ob, 8) == 0, "観測：状態を見せないチップでは、前置きのあともふだんの中身");
+      CHECK(memcmp(before, fk.gbMap, 256) == 0 && fk.gbMapWrites == 0 && fk.gbMapErase == 0 && fk.gbUnprot == 0 && fk.gbFlashBad == 0 && fk.gbTriggers == 0,
+            "観測：地図は変わらない。書く・消す・保護を外す・ほかの命令は 0 回");
+      int same = 1; for (int i = 0; i < 0x400; i++) if (img2[i] != fk.rom[i * 0x400]) same = 0;
+      CHECK(same, "観測：本体（1 MB）も変わらない");
+      CHECK(fk.gbFlashMode == 0 && !fk.gbFlashStep && !fk.gbPre60 && !fk.gbMbcOff && !fk.gbMmcOn, "観測：終わったら元どおり"); }
+    /* 前置きで状態を見せるチップ：段 2 だけ違う値が見える */
+    gbmem_fresh(); gbmem_map_like_rico(); fk.gbPre60Show = 1;
+    { uint8_t ob[34];
+      rc = mrp1c_read(&C, MRP1_SPACE_MAPOBS, 0, 34, ob, 0);
+      CHECK(rc == 0 && ob[16] == 0x80 && ob[21] == 0x80 && ob[32] == 1, "観測：前置きを受け付けて状態を見せるチップなら、段 2 で違う値が見える（%02X）", ob[16]); }
+    fk.gbPre60Show = 0;
+    /* 版 2（ステップ 2）：前置きのあとの ID 読み。書く・消す・保護を外す・保護をかけるは送らない。保護は変わらない */
+    gbmem_fresh(); gbmem_map_like_rico(); fk.gbProt = 0x0003; memcpy(before, fk.gbMap, 256);
+    { uint8_t ob[76]; uint8_t img2[0x400];
+      for (int i = 0; i < 0x400; i++) img2[i] = fk.rom[i * 0x400];
+      int bad0 = fk.gbFlashBad;
+      rc = mrp1c_read(&C, MRP1_SPACE_MAPOBS, 0, 76, ob, 0);
+      CHECK(rc == 0 && ob[33] == 2 && ob[74] == 1 && ob[75] == 1, "観測 2：読めて、戻ったあとはふだん、2 回の ID 読みは同じ（%d、%u、%u）", rc, ob[74], ob[75]);
+      CHECK(ob[42] == 0xC2 && ob[43] == 0x89, "観測 2：対照の ID 読みでメーカー・品番が見える");
+      CHECK(memcmp(ob + 50, ob + 34, 8) == 0, "観測 2：前置きのあとの 90 を知らないチップでは、ふだんの中身のまま");
+      CHECK(memcmp(before, fk.gbMap, 256) == 0 && fk.gbMapWrites == 0 && fk.gbMapErase == 0 && fk.gbUnprot == 0 && fk.gbTriggers == 0 && fk.gbProt == 0x0003,
+            "観測 2：地図・保護は変わらない。書く・消す・保護を外す命令は 0 回");
+      CHECK(fk.gbFlashBad - bad0 == 1, "観測 2：偽カートが知らない命令として数えたのは、前置きのあとの 90 の 1 回だけ（%d）", fk.gbFlashBad - bad0);
+      int same = 1; for (int i = 0; i < 0x400; i++) if (img2[i] != fk.rom[i * 0x400]) same = 0;
+      CHECK(same, "観測 2：本体も変わらない");
+      CHECK(fk.gbFlashMode == 0 && !fk.gbPre60 && !fk.gbMbcOff && !fk.gbMmcOn, "観測 2：終わったら元どおり"); }
+    /* 前置きのあとの ID 読みで地図の保護を見せるチップ：保護ありなら C2、なしなら 00 が見える */
+    for (int mp = 0; mp < 2; mp++) {
+        gbmem_fresh(); gbmem_map_like_rico(); fk.gbPre60Id = 1; fk.gbMapProt = mp;
+        uint8_t ob[76];
+        rc = mrp1c_read(&C, MRP1_SPACE_MAPOBS, 0, 76, ob, 0);
+        CHECK(rc == 0 && ob[52] == (mp ? 0xC2 : 0x00) && ob[50] == 0xC2 && ob[74] == 1 && ob[75] == 1, "観測 2：地図の保護 %s が前置きのあとの ID 読みで見える（%02X）", mp ? "あり" : "なし", ob[52]);
+    }
+    fk.gbPre60Id = 0; fk.gbMapProt = 0;
+    /* 版 3（観測 3）：偶数バンクでの ID 読み。A14 を見るチップでは読めず、見ないチップでは読める。どちらも何も変わらない */
+    for (int low = 0; low < 2; low++) {
+        gbmem_fresh(); gbmem_map_like_rico(); fk.gbLowDecode = low; fk.gbProt = 0x0003; memcpy(before, fk.gbMap, 256);
+        uint8_t ob[101];
+        rc = mrp1c_read(&C, MRP1_SPACE_MAPOBS, 0, 101, ob, 0);
+        CHECK(rc == 0 && ob[33] == 3 && ob[100] == 1 && ob[76] == 0xC2 && ob[77] == 0x89, "観測 3：バンク 1 の ID 読み（対照）は 2 回とも同じ（%d）", rc);
+        if (low) CHECK(ob[84] == 0xC2 && ob[85] == 0x89, "観測 3：A14 を見ないチップでは、バンク 2 でも ID が読める（%02X %02X）", ob[84], ob[85]);
+        else     CHECK(ob[84] != 0xC2 && ob[84] == ob[34], "観測 3：A14 を見るチップでは、バンク 2 では ID 読みに入らない（%02X）", ob[84]);
+        CHECK(memcmp(before, fk.gbMap, 256) == 0 && fk.gbProt == 0x0003 && fk.gbMapWrites == 0 && fk.gbMapErase == 0 && fk.gbUnprot == 0 && fk.gbTriggers == 0,
+              "観測 3：地図・保護は変わらない。書く・消す・保護を外す命令は 0 回（%s）", low ? "A14 を見ない" : "A14 を見る");
+        CHECK(fk.gbFlashMode == 0 && !fk.gbMbcOff && !fk.gbMmcOn && fk.bank1 == 1, "観測 3：終わったら元どおり（バンク 1）");
+    }
+    fk.gbLowDecode = 0;
+    /* 版 4（観測 4）：前置きの並びを 1 点ずつ変えた ID 読み。ふつうのチップでは 4 つとも対照と同じ。何も変わらない */
+    gbmem_fresh(); gbmem_map_like_rico(); fk.gbProt = 0x0003; memcpy(before, fk.gbMap, 256);
+    { uint8_t ob[142]; uint8_t img2[0x400];
+      for (int i = 0; i < 0x400; i++) img2[i] = fk.rom[i * 0x400];
+      rc = mrp1c_read(&C, MRP1_SPACE_MAPOBS, 0, 142, ob, 0);
+      CHECK(rc == 0 && ob[33] == 4 && ob[141] == 1 && ob[100] == 1 && ob[75] == 1, "観測 4：読めて、最後の対照は最初の対照と同じ（%d）", rc);
+      /* 偽カートは「前置きのあとの 90 は知らない命令」として扱うので、並びによって ふだん か 対照 のどちらかになる。
+         どちらでもない値が出ないこと（＝何か新しい状態に入っていないこと）を確かめる */
+      int ok4 = 1; for (int v = 0; v < 4; v++) if (memcmp(ob + 101 + v * 8, ob + 42, 8) != 0 && memcmp(ob + 101 + v * 8, ob + 34, 8) != 0) ok4 = 0;
+      CHECK(ok4, "観測 4：ふつうのチップでは、4 つの並びとも ふだん か 対照の ID 読み のどちらか");
+      CHECK(memcmp(before, fk.gbMap, 256) == 0 && fk.gbProt == 0x0003 && fk.gbMapWrites == 0 && fk.gbMapErase == 0 && fk.gbUnprot == 0 && fk.gbTriggers == 0,
+            "観測 4：地図・保護は変わらない。書く・消す・保護を外す命令は 0 回");
+      int same = 1; for (int i = 0; i < 0x400; i++) if (img2[i] != fk.rom[i * 0x400]) same = 0;
+      CHECK(same, "観測 4：本体も変わらない");
+      CHECK(fk.gbFlashMode == 0 && !fk.gbPre60 && !fk.gbMbcOff && !fk.gbMmcOn && fk.bank1 == 1, "観測 4：終わったら元どおり"); }
+    /* 前置き 2 回で何か見せるチップなら、並び 1 だけ違う値が見える */
+    gbmem_fresh(); gbmem_map_like_rico(); fk.gbPre60Twice = 1; fk.gbMapProt = 1;
+    { uint8_t ob[142];
+      rc = mrp1c_read(&C, MRP1_SPACE_MAPOBS, 0, 142, ob, 0);
+      CHECK(rc == 0 && memcmp(ob + 101, ob + 42, 8) != 0 && memcmp(ob + 101, ob + 34, 8) != 0 && ob[141] == 1, "観測 4：前置き 2 回で違う答えをするチップなら、並び 1 が ふだん とも 対照 とも違って見える"); }
+    fk.gbPre60Twice = 0; fk.gbMapProt = 0;
+    /* /WP の観測：窓の手順（0A・02）だけ。フラッシュに書く・消す・保護を変える命令は 0 回。地図・保護・本体は変わらない */
+    gbmem_fresh(); gbmem_map_like_rico(); fk.gbProt = 0x0003; memcpy(before, fk.gbMap, 256);
+    { uint8_t ob[129]; uint8_t img2[0x400];
+      for (int i = 0; i < 0x400; i++) img2[i] = fk.rom[i * 0x400];
+      rc = mrp1c_read(&C, MRP1_SPACE_WPOBS, 0, 129, ob, 0);
+      CHECK(rc == 0 && ob[128] == 1 && ob[0] == 0x21 && ob[32] == 0xC2 && ob[33] == 0x89, "WP 観測：読めた（%d）", rc);
+      CHECK(fk.gbWp == 1 && fk.gbWpCmds == 2 && fk.gbBadCmds == 0, "WP 観測：窓の手順 0A・02 を 1 回ずつ（偽カートでは /WP が上がった）");
+      CHECK(memcmp(before, fk.gbMap, 256) == 0 && fk.gbProt == 0x0003 && fk.gbMapWrites == 0 && fk.gbMapErase == 0 && fk.gbUnprot == 0 && fk.gbTriggers == 0,
+            "WP 観測：地図・保護は変わらない。書く・消す・保護を外す命令は 0 回");
+      int same = 1; for (int i = 0; i < 0x400; i++) if (img2[i] != fk.rom[i * 0x400]) same = 0;
+      CHECK(same, "WP 観測：本体も変わらない");
+      CHECK(ob[88] == 0xA8 && ob[96] == 0x21, "WP 観測：/WP のあとも地図を読む命令が効き、窓のしるしも見える");
+      CHECK(fk.gbFlashMode == 0 && !fk.gbMbcOff && !fk.gbMmcOn, "WP 観測：窓は閉じて、元どおり"); }
+    /* 品番が違えば、窓の手順は送らない */
+    gbmem_fresh(); gbmem_map_like_rico(); fk.gbDevice = 0x88;
+    { uint8_t ob[129]; rc = mrp1c_read(&C, MRP1_SPACE_WPOBS, 0, 129, ob, 0);
+      CHECK(rc == MRP1_E_VERIFY && fk.gbWpCmds == 0, "WP 観測：品番が違えば窓の手順は送らない（%d）", rc); }
+    /* 版 5（観測 5）：窓の 32 バイトを前と後に読む（読むだけ）。窓のしるしが見え、何も変わらず、窓は閉じて終わる */
+    gbmem_fresh(); gbmem_map_like_rico(); fk.gbProt = 0x0003; memcpy(before, fk.gbMap, 256);
+    { uint8_t ob[206];
+      rc = mrp1c_read(&C, MRP1_SPACE_MAPOBS, 0, 206, ob, 0);
+      CHECK(rc == 0 && ob[33] == 5 && ob[141] == 1, "観測 5：読めた（%d、版 %u）", rc, ob[33]);
+      CHECK(ob[142] == 0x21 && ob[147] == 0x87 && ob[148] == 0x78 && ob[149] == 0x5A && ob[174] == 0x21, "観測 5：前と後の窓で、窓のしるしが見える");
+      CHECK(memcmp(ob + 142, ob + 174, 32) == 0, "観測 5：ふつうのチップでは、前と後の窓は同じ");
+      CHECK(memcmp(before, fk.gbMap, 256) == 0 && fk.gbProt == 0x0003 && fk.gbMapWrites == 0 && fk.gbMapErase == 0 && fk.gbUnprot == 0 && fk.gbTriggers == 0,
+            "観測 5：地図・保護は変わらない");
+      CHECK(fk.gbFlashMode == 0 && !fk.gbMbcOff && !fk.gbMmcOn, "観測 5：窓は閉じて、元どおり"); }
+    /* GB メモリ以外・ID が違うカートでは命令を送らない */
+    gbmem_fresh(); gbmem_map_like_rico(); fk.gbDevice = 0x88;
+    { uint8_t ob[34]; rc = mrp1c_read(&C, MRP1_SPACE_MAPOBS, 0, 34, ob, 0);
+      CHECK(rc == MRP1_E_VERIFY && fk.gb60 == 0 && fk.gb77 == 0, "観測：品番が違えば地図の命令は送らない（%d）", rc); }
+    /* 窓のしるし・ID が違えば書かない */
+    gbmem_fresh(); gbmem_map_like_rico(); fk.gbNoSig = 1;
+    CHECK(mrp1c_write_map(&C, want, &bad) == MRP1_E_UNSUPPORTED && fk.gb60 == 0, "W2：窓のしるしが見えなければ書かない");
+    gbmem_fresh(); gbmem_map_like_rico(); fk.gbDevice = 0x88;
+    CHECK(mrp1c_write_map(&C, want, &bad) == MRP1_E_UNSUPPORTED && fk.gb60 == 0, "W2：品番が 89 でなければ書かない");
+    /* 地図の準備のときに、本体の書き込み（番地 0）を頼まれても書かない（準備の印を取り違えない） */
+    gbmem_fresh(); gbmem_map_like_rico();
+    { uint16_t m = 0; uint8_t z[128]; memset(z, 0, sizeof z);
+      for (int i = 0; i < 0x400; i++) img[i] = fk.rom[i * 0x400];
+      CHECK(gb_begin(MRP1_SPACE_MAPW, MRP1_MODE_WRITE, 128) == MRP1_OK, "W2：地図の準備");
+      CHECK(gb_write(MRP1_SPACE_FLASH, 0, z, 128, &m) == MRP1_E_ORDER && fk.gbTriggers == 0 && fk.gb60 == 0, "W2：地図の準備のまま本体（ブロック 0）を頼まれても書かない");
+      int s2 = 1; for (int i = 0; i < 0x400; i++) if (img[i] != fk.rom[i * 0x400]) s2 = 0;
+      CHECK(s2, "W2：そのとき本体は変わらない");
+      gb_abort(); }
+    /* GB メモリ以外には書かない */
+    fk_make_rom(FK_MBC5, 0x19, 0x04, 0x00, "SOME GAME"); connect_gb();
+    CHECK(mrp1c_write_map(&C, want, &bad) == MRP1_E_UNSUPPORTED, "W2：GB メモリ以外には書かない");
 }
 
 static void t_gbmem(void) {
@@ -840,6 +1041,7 @@ int main(void) {
     t_header_diag();
     t_gbmem();
     t_gbmem_w1();
+    t_gbmem_w2();
     t_tama5();
     t_huc();
     t_huc3_save_write();
