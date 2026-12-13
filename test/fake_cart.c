@@ -233,7 +233,7 @@ void hal_gb_write(uint16_t a, uint8_t v) {
                 return;
             }
             uint32_t fa = a < 0x4000 ? a : ((fk.bank1 & 0x3F) * 0x4000u + (a - 0x4000u));
-            if (v == 0xF0 && fk.gbFlashMode != 3 && fk.gbFlashMode != 6) { fk.gbFlashStep = 0; fk.gbFlashMode = 0; fk.gbHidden77 = 0; fk.gbPre60 = 0; return; }
+            if (v == 0xF0 && fk.gbFlashMode != 3 && fk.gbFlashMode != 6) { fk.gbFlashStep = 0; fk.gbFlashMode = 0; fk.gbHidden77 = 0; fk.gbPre60 = 0; fk.gbPre60Seen = 0; return; }
             if (fk.gbFlashMode == 6) {     /* 地図のバッファ（0000〜007F）。同じ位置への 2 回目で書き始める（W1 と同じ仮説）。F0 では書かない */
                 if (fa >= 0x80) { fk.gbFlashBad++; return; }
                 if (fk.gbBufCnt[fa] >= 1) {
@@ -286,10 +286,11 @@ void hal_gb_write(uint16_t a, uint8_t v) {
                     if (v == 0x04) { fk.gbMapErase++; memset(fk.gbMap, 0xFF, 256); return; }
                     if (v == 0x40) { fk.gbUnprot++; fk.gbProt &= ~0x0003u; return; }
                     if (v == 0x90 && fk.gbPre60Id) { fk.gbFlashMode = 8; return; }   /* 地図の場所の ID 読み（仮） */
+                    if (v == 0x60 && fk.gbPre60Twice) { fk.gb60++; fk.gbPre60Seen = 1; return; }   /* 前置き 2 回（仮）：次の 90 で地図の場所の ID 読み */
                     fk.gbFlashBad++; return;
                 }
                 if (v == 0x60) { fk.gb60++; fk.gbPre60 = 1; return; }
-                if (v == 0x90) { fk.gbFlashMode = 1; return; }
+                if (v == 0x90) { if (fk.gbPre60Seen) { fk.gbPre60Seen = 0; fk.gbFlashMode = 8; return; } fk.gbFlashMode = 1; return; }
                 if (v == 0xA0) { fk.gbFlashMode = 3; memset(fk.gbBuf, 0xFF, 128); memset(fk.gbBufCnt, 0, 128); fk.gbBufBase = 0xFFFFFFFFu; fk.gbBuf7F = 0; return; }
                 if (v == 0x77) { fk.gb77++; if (++fk.gbHidden77 == 2) fk.gbFlashMode = 2; return; }
                 fk.gbFlashBad++; return;      /* 90・77 以外（書く・消す・保護を変える…）はすべて数える */

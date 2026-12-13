@@ -682,6 +682,27 @@ static void t_gbmem_w2(void) {
         CHECK(fk.gbFlashMode == 0 && !fk.gbMbcOff && !fk.gbMmcOn && fk.bank1 == 1, "観測 3：終わったら元どおり（バンク 1）");
     }
     fk.gbLowDecode = 0;
+    /* 版 4（観測 4）：前置きの並びを 1 点ずつ変えた ID 読み。ふつうのチップでは 4 つとも対照と同じ。何も変わらない */
+    gbmem_fresh(); gbmem_map_like_rico(); fk.gbProt = 0x0003; memcpy(before, fk.gbMap, 256);
+    { uint8_t ob[142]; uint8_t img2[0x400];
+      for (int i = 0; i < 0x400; i++) img2[i] = fk.rom[i * 0x400];
+      rc = mrp1c_read(&C, MRP1_SPACE_MAPOBS, 0, 142, ob, 0);
+      CHECK(rc == 0 && ob[33] == 4 && ob[141] == 1 && ob[100] == 1 && ob[75] == 1, "観測 4：読めて、最後の対照は最初の対照と同じ（%d）", rc);
+      /* 偽カートは「前置きのあとの 90 は知らない命令」として扱うので、並びによって ふだん か 対照 のどちらかになる。
+         どちらでもない値が出ないこと（＝何か新しい状態に入っていないこと）を確かめる */
+      int ok4 = 1; for (int v = 0; v < 4; v++) if (memcmp(ob + 101 + v * 8, ob + 42, 8) != 0 && memcmp(ob + 101 + v * 8, ob + 34, 8) != 0) ok4 = 0;
+      CHECK(ok4, "観測 4：ふつうのチップでは、4 つの並びとも ふだん か 対照の ID 読み のどちらか");
+      CHECK(memcmp(before, fk.gbMap, 256) == 0 && fk.gbProt == 0x0003 && fk.gbMapWrites == 0 && fk.gbMapErase == 0 && fk.gbUnprot == 0 && fk.gbTriggers == 0,
+            "観測 4：地図・保護は変わらない。書く・消す・保護を外す命令は 0 回");
+      int same = 1; for (int i = 0; i < 0x400; i++) if (img2[i] != fk.rom[i * 0x400]) same = 0;
+      CHECK(same, "観測 4：本体も変わらない");
+      CHECK(fk.gbFlashMode == 0 && !fk.gbPre60 && !fk.gbMbcOff && !fk.gbMmcOn && fk.bank1 == 1, "観測 4：終わったら元どおり"); }
+    /* 前置き 2 回で何か見せるチップなら、並び 1 だけ違う値が見える */
+    gbmem_fresh(); gbmem_map_like_rico(); fk.gbPre60Twice = 1; fk.gbMapProt = 1;
+    { uint8_t ob[142];
+      rc = mrp1c_read(&C, MRP1_SPACE_MAPOBS, 0, 142, ob, 0);
+      CHECK(rc == 0 && memcmp(ob + 101, ob + 42, 8) != 0 && memcmp(ob + 101, ob + 34, 8) != 0 && ob[141] == 1, "観測 4：前置き 2 回で違う答えをするチップなら、並び 1 が ふだん とも 対照 とも違って見える"); }
+    fk.gbPre60Twice = 0; fk.gbMapProt = 0;
     /* GB メモリ以外・ID が違うカートでは命令を送らない */
     gbmem_fresh(); gbmem_map_like_rico(); fk.gbDevice = 0x88;
     { uint8_t ob[34]; rc = mrp1c_read(&C, MRP1_SPACE_MAPOBS, 0, 34, ob, 0);
