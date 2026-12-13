@@ -802,7 +802,7 @@ static uint8_t write_map(uint32_t addr, const uint8_t *d, uint16_t len, uint16_t
                 if (v & 0x80) { fw(0x0000, 0xF0); if (hal_gb_read((uint16_t)k) == d[k]) break; }
                 hal_delay_us(50);
             }
-            md.polls = (t > 255) ? 255 : (uint8_t)t;
+            md.polls = t;
             fw(0x0000, 0xF0); fw(0x0000, 0xF0);
             for (uint8_t t = 0; t <= 100; t++) {       /* 読み戻して照合。合わなければ 1 ms ずつ最大 100 回読み直す（読むだけ） */
                 if (t) hal_delay_us(1000);

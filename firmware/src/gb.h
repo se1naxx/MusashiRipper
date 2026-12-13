@@ -30,8 +30,8 @@ uint8_t gb_begin_flash(uint32_t start, uint32_t len);       /* GB メモリ：�
 typedef struct { uint32_t failAddr; uint16_t ok, late; uint8_t head[8]; } GbFlashDiag;
 const GbFlashDiag *gb_flash_diag(void);
 /* 地図に書いたとき（W2）の様子（見るだけの記録）：変えた最初の項目・その項目の読み戻し 3 バイト・
-   書き始めの合図のあと待った回数（255 で頭打ち）・待つあいだにチップが返した最初の 8 回の値 */
-typedef struct { uint8_t entry, rb[3], polls, npoll, poll[8]; } GbMapDiag;
+   書き始めの合図のあと待った回数・待つあいだにチップが返した最初の 8 回の値 */
+typedef struct { uint8_t entry, rb[3]; uint16_t polls; uint8_t npoll, poll[8]; } GbMapDiag;
 const GbMapDiag *gb_map_diag(void);
 void    gb_abort(void);                                   /* カートを安全な状態に戻す */
 

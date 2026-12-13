@@ -226,11 +226,12 @@ int mrp1c_write_map(Mrp1Client *c, const uint8_t *data, uint32_t *mismatch) {
         c->flash.failAddr = rd32(c->resp + 3);
         for (int i = 0; i < 8; i++) c->flash.head[i] = c->resp[11 + i];
     }
-    if (c->respLen >= 33) {   /* 見るだけの記録（新しいファーム） */
+    if (c->respLen >= 34) {   /* 見るだけの記録（新しいファーム） */
         c->map.valid = 1; c->map.entry = c->resp[19];
         for (int i = 0; i < 3; i++) c->map.rb[i] = c->resp[20 + i];
-        c->map.polls = c->resp[23]; c->map.npoll = c->resp[24] > 8 ? 8 : c->resp[24];
-        for (int i = 0; i < 8; i++) c->map.poll[i] = c->resp[25 + i];
+        c->map.polls = rd16(c->resp + 23); c->map.npoll = c->resp[25] > 8 ? 8 : c->resp[25];
+        for (int i = 0; i < 8; i++) c->map.poll[i] = c->resp[26 + i];
+        if (c->map.entry != 0xFF && (c->map.entry < 1 || c->map.entry > 7)) c->map.valid = 0;   /* 項目は 1〜7 だけ。ほかは信用しない */
     }
     return rc;
 }

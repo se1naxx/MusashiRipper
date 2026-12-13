@@ -620,6 +620,12 @@ static void t_gbmem_w2(void) {
           "W2 記録：効かなかったときは、項目 2 の読み戻しが FF のままと分かる");
     CHECK(fk.gbFlashMode == 0 && !fk.gbMbcOff && !fk.gbMmcOn && fk.gbMapErase == 0, "W2：止めたあとも元どおり。消さない");
     fk.gbMapFail = 0;
+    /* 一部だけ変わるチップ：照合で止め、読み戻しで一部だけと分かる */
+    gbmem_fresh(); gbmem_map_like_rico(); fk.gbMapOnly = 7 + 1;
+    rc = mrp1c_write_map(&C, want, &bad);
+    CHECK(rc == MRP1_E_VERIFY && bad == 2 && C.map.valid && C.map.entry == 2 && C.map.rb[0] == 0xFF && C.map.rb[1] == 0x0C && C.map.rb[2] == 0xFF,
+          "W2 記録：一部だけ変わった形が読み戻しで分かる（%d、%u）", rc, bad);
+    fk.gbMapOnly = 0;
     /* 窓のしるし・ID が違えば書かない */
     gbmem_fresh(); gbmem_map_like_rico(); fk.gbNoSig = 1;
     CHECK(mrp1c_write_map(&C, want, &bad) == MRP1_E_UNSUPPORTED && fk.gb60 == 0, "W2：窓のしるしが見えなければ書かない");

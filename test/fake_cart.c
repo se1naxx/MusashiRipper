@@ -233,7 +233,8 @@ void hal_gb_write(uint16_t a, uint8_t v) {
                 if (fa >= 0x80) { fk.gbFlashBad++; return; }
                 if (fk.gbBufCnt[fa] >= 1) {
                     if (v == 0xF0) { fk.gbF0Abort++; fk.gbFlashMode = 0; return; }
-                    if (!fk.gbMapFail) for (int i = 0; i < 128; i++) fk.gbMap[i] &= fk.gbBuf[i];
+                    if (fk.gbMapOnly) fk.gbMap[fk.gbMapOnly - 1] &= fk.gbBuf[fk.gbMapOnly - 1];
+                    else if (!fk.gbMapFail) for (int i = 0; i < 128; i++) fk.gbMap[i] &= fk.gbBuf[i];
                     fk.gbMapWrites++;
                     fk.gbFlashMode = 4; fk.gbBusy = 5; fk.gbBusyAddr = fa; fk.gbBusyVal = v;
                     return;
