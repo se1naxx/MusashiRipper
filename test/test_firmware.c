@@ -429,6 +429,7 @@ static void t_gbmem_w1(void) {
 #endif
     rc = mrp1c_write_flash(&C, 0x60000, data, 0x8000, &wr, &bad, 0);
     CHECK(rc == 0 && wr == 0x8000 && bad == 0, "W1：32 KB をブロック 3 に書く（%d、%u、%u）", rc, wr, bad);
+    CHECK(C.flash.wrec && C.flash.wnpoll >= 1 && C.flash.wpolls < 4000, "W1 記録：最初に書いたページの待ち（回数 %u、値 %u 個、F0 %u）が答えに入る", C.flash.wpolls, C.flash.wnpoll, C.flash.wf0);
     CHECK(memcmp(fk.rom + 0x60000, data, 0x8000) == 0, "W1：書いた中身が合う（偶数のバンクも）");
     CHECK(memcmp(fk.rom, img, 0x60000) == 0 && memcmp(fk.rom + 0x68000, img + 0x68000, 0x98000) == 0, "W1：ほかの場所は 1 バイトも変わらない");
     CHECK(fk.gbProgPages == 256 && fk.gbTriggers == 256, "W1：128 バイト × 256 回（%u）", fk.gbProgPages);

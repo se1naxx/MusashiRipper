@@ -664,12 +664,16 @@ static uint8_t flash_page(uint32_t fa, const uint8_t *d, uint16_t *bad) {
        （標準品は書いている途中の F0 を受け付けない）。最後は、待ちきれたかどうかではなく、読み戻しの照合だけで決める */
     uint8_t last = d[k];
     uint16_t lc = (uint16_t)(cpu + k);
-    for (uint16_t t = 0; t < 4000; t++) {                                 /* 最大 200 ms */
+    uint8_t rec = !fd.wrec;                                               /* この WRITE で最初に書くページだけ記録する（見るだけ） */
+    uint16_t t;
+    for (t = 0; t < 4000; t++) {                                          /* 最大 200 ms */
         uint8_t v = hal_gb_read(lc);
+        if (rec && fd.wnpoll < 8) fd.wpoll[fd.wnpoll++] = v;
         if (v == last) break;
-        if (v & 0x80) { fw(0x0000, 0xF0); if (hal_gb_read(lc) == last) break; }
+        if (v & 0x80) { fw(0x0000, 0xF0); if (rec) fd.wf0++; if (hal_gb_read(lc) == last) break; }
         hal_delay_us(50);
     }
+    if (rec) { fd.wrec = 1; fd.wpolls = t; }
     fw(0x0000, 0xF0); fw(0x0000, 0xF0);
     for (uint8_t i = 0; i < MRP1_FLASH_PAGE; i++)
         if (hal_gb_read((uint16_t)(cpu + i)) != d[i]) (*bad)++;
@@ -703,7 +707,8 @@ uint8_t gb_begin_flash(uint32_t start, uint32_t len) {
 static uint8_t write_flash(uint32_t addr, const uint8_t *data, uint16_t len, uint16_t *mismatch) {
     if (!ws.active || ws.flash != 1) return MRP1_E_ORDER;   /* 本体の準備（1）のときだけ。地図の準備（2）では書かない */
     fd.failAddr = 0xFFFFFFFFu; fd.ok = 0; fd.late = 0;
-    for (uint8_t i = 0; i < 8; i++) fd.head[i] = 0;
+    for (uint8_t i = 0; i < 8; i++) { fd.head[i] = 0; fd.wpoll[i] = 0; }
+    fd.wrec = 0; fd.wpolls = 0; fd.wnpoll = 0; fd.wf0 = 0;
     if (addr != ws.next || (len % MRP1_FLASH_PAGE) || len > ws.total - addr) { ws.active = 0; return MRP1_E_ORDER; }
     /* 書いてよいカートだと、積極的に分かったときだけ書く（見分けがつかなければ書かない側に倒す）：
        ヘッダーで GB メモリと見分けたうえで、①隠し窓を開けると窓のしるし（0120 = 21、0125〜0127 = 87 78 5A）が見え、

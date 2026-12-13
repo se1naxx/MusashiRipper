@@ -171,7 +171,7 @@ int mrp1c_write_flash(Mrp1Client *c, uint32_t start, const uint8_t *data, uint32
     int rc = mrp1c_call(c, MRP1_BEGIN, p, 10, mrp1c_timeouts.reply);
     if (rc != MRP1_OK) return rc;
     uint32_t done = 0;
-    c->flash.failAddr = 0xFFFFFFFFu; c->flash.late = 0; c->flash.valid = 0;
+    c->flash.failAddr = 0xFFFFFFFFu; c->flash.late = 0; c->flash.valid = 0; c->flash.wrec = 0;
     for (int i = 0; i < 8; i++) c->flash.head[i] = 0;
     progress(k, 0, len);
     while (done < len) {
@@ -191,6 +191,11 @@ int mrp1c_write_flash(Mrp1Client *c, uint32_t start, const uint8_t *data, uint32
             c->flash.late += rd16(c->resp + 9);
             uint32_t fa = rd32(c->resp + 3);
             if (fa != 0xFFFFFFFFu) { c->flash.failAddr = fa; for (int i = 0; i < 8; i++) c->flash.head[i] = c->resp[11 + i]; }
+            if (c->respLen >= 33 && c->resp[19] && !c->flash.wrec) {   /* 最初に書いたページの待ち（最初の 1 回だけ取っておく） */
+                c->flash.wrec = 1; c->flash.wpolls = rd16(c->resp + 20); c->flash.wnpoll = c->resp[22] > 8 ? 8 : c->resp[22];
+                for (int i = 0; i < 8; i++) c->flash.wpoll[i] = c->resp[23 + i];
+                c->flash.wf0 = rd16(c->resp + 31);
+            }
         }
         if (rc != MRP1_OK) {
             if (c->respLen >= 3) *mismatch = rd16(c->resp + 1);
