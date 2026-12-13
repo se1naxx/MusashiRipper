@@ -97,6 +97,7 @@ typedef struct FakeCart {
     int gbUnprot;             /* ブロック 0 の保護を外した回数（W2 では 0 でなければいけない） */
     int gbPre60Twice;         /* 1：前置きを 2 回続けたあとの ID 読み（90）で、地図の場所の保護を見せるチップ（観測 4 の確かめ用） */
     int gbPre60Seen;
+    int gbWp, gbWpStep, gbWpCmds;   /* 窓の /WP の手順（仮説）：受け付けた回数と、/WP が上がったか */
     int gbLowDecode;          /* 1：命令の番地を下 11 ビット（555・2AA）だけで見るチップ（A14 を見ない） */
     int gbPre60Id;            /* 1：地図の前置きのあとの ID 読み（90）で、地図の場所の保護（gbMapProt）を見せるチップ */
     int gbMapProt;

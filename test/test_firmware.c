@@ -703,6 +703,23 @@ static void t_gbmem_w2(void) {
       rc = mrp1c_read(&C, MRP1_SPACE_MAPOBS, 0, 142, ob, 0);
       CHECK(rc == 0 && memcmp(ob + 101, ob + 42, 8) != 0 && memcmp(ob + 101, ob + 34, 8) != 0 && ob[141] == 1, "観測 4：前置き 2 回で違う答えをするチップなら、並び 1 が ふだん とも 対照 とも違って見える"); }
     fk.gbPre60Twice = 0; fk.gbMapProt = 0;
+    /* /WP の観測：窓の手順（0A・02）だけ。フラッシュに書く・消す・保護を変える命令は 0 回。地図・保護・本体は変わらない */
+    gbmem_fresh(); gbmem_map_like_rico(); fk.gbProt = 0x0003; memcpy(before, fk.gbMap, 256);
+    { uint8_t ob[129]; uint8_t img2[0x400];
+      for (int i = 0; i < 0x400; i++) img2[i] = fk.rom[i * 0x400];
+      rc = mrp1c_read(&C, MRP1_SPACE_WPOBS, 0, 129, ob, 0);
+      CHECK(rc == 0 && ob[128] == 1 && ob[0] == 0x21 && ob[32] == 0xC2 && ob[33] == 0x89, "WP 観測：読めた（%d）", rc);
+      CHECK(fk.gbWp == 1 && fk.gbWpCmds == 2 && fk.gbBadCmds == 0, "WP 観測：窓の手順 0A・02 を 1 回ずつ（偽カートでは /WP が上がった）");
+      CHECK(memcmp(before, fk.gbMap, 256) == 0 && fk.gbProt == 0x0003 && fk.gbMapWrites == 0 && fk.gbMapErase == 0 && fk.gbUnprot == 0 && fk.gbTriggers == 0,
+            "WP 観測：地図・保護は変わらない。書く・消す・保護を外す命令は 0 回");
+      int same = 1; for (int i = 0; i < 0x400; i++) if (img2[i] != fk.rom[i * 0x400]) same = 0;
+      CHECK(same, "WP 観測：本体も変わらない");
+      CHECK(ob[88] == 0xA8 && ob[96] == 0x21, "WP 観測：/WP のあとも地図を読む命令が効き、窓のしるしも見える");
+      CHECK(fk.gbFlashMode == 0 && !fk.gbMbcOff && !fk.gbMmcOn, "WP 観測：窓は閉じて、元どおり"); }
+    /* 品番が違えば、窓の手順は送らない */
+    gbmem_fresh(); gbmem_map_like_rico(); fk.gbDevice = 0x88;
+    { uint8_t ob[129]; rc = mrp1c_read(&C, MRP1_SPACE_WPOBS, 0, 129, ob, 0);
+      CHECK(rc == MRP1_E_VERIFY && fk.gbWpCmds == 0, "WP 観測：品番が違えば窓の手順は送らない（%d）", rc); }
     /* 版 5（観測 5）：窓の 32 バイトを前と後に読む（読むだけ）。窓のしるしが見え、何も変わらず、窓は閉じて終わる */
     gbmem_fresh(); gbmem_map_like_rico(); fk.gbProt = 0x0003; memcpy(before, fk.gbMap, 256);
     { uint8_t ob[206];

@@ -593,12 +593,14 @@ static uint8_t read_rtc(uint32_t addr, uint16_t len, uint8_t *out) {
 /* ------------------------------------------------------------------ 口 */
 
 static uint8_t observe_map(uint32_t addr, uint16_t len, uint8_t *out);
+static uint8_t observe_wp(uint32_t addr, uint16_t len, uint8_t *out);
 uint8_t gb_read(uint8_t space, uint32_t addr, uint16_t len, uint8_t *out) {
     uint8_t rc = need_cart(); if (rc) return rc;
     if (space == MRP1_SPACE_ROM) { if (ws.active) return MRP1_E_ORDER; return read_rom(addr, len, out); }
     if (space == MRP1_SPACE_RTC) { if (ws.active) return MRP1_E_ORDER; return read_rtc(addr, len, out); }
     if (space == MRP1_SPACE_MAP) { if (ws.active) return MRP1_E_ORDER; return read_map(addr, len, out); }
     if (space == MRP1_SPACE_MAPOBS) { if (ws.active) return MRP1_E_ORDER; return observe_map(addr, len, out); }
+    if (space == MRP1_SPACE_WPOBS) { if (ws.active) return MRP1_E_ORDER; return observe_wp(addr, len, out); }
     if (space == MRP1_SPACE_FLASHID) { if (ws.active) return MRP1_E_ORDER; return read_flashid(addr, len, out); }
     if (space != MRP1_SPACE_SAVE) return MRP1_E_UNSUPPORTED;
     if (ws.active) return MRP1_E_ORDER;
@@ -938,6 +940,51 @@ static uint8_t observe_map(uint32_t addr, uint16_t len, uint8_t *out) {
         hal_gb_idle();
     }
     return rc;
+}
+
+/* ---- GB メモリ：窓の /WP の手順を送って、読むだけで観測する（2026-12-13 リコの決定） ----
+   手順は nocash の報告（仮説としてのみ）：窓に 0125←62・0126←04 を書いて 0A、続けて 02。
+   これは窓（カートのしくみ）への命令で、フラッシュに書く・消す・保護を変える命令ではない。フラッシュの命令は ID 読み・前置き・地図を読む命令・F0 だけ。
+   /WP を元に戻す命令は分かっていないので送らない。電源を切れば戻る見込み（未確認）。 */
+static uint8_t observe_wp(uint32_t addr, uint16_t len, uint8_t *out) {
+    if (gb_cart.mapper != MRP1_GB_GBMEM) return MRP1_E_UNSUPPORTED;
+#ifdef MR_CHIBI
+    return MRP1_E_UNSUPPORTED;
+#endif
+    if (addr != 0 || len != MRP1_WPOBS_LEN) return MRP1_E_RANGE;
+    for (uint8_t i = 0; i < len; i++) out[i] = 0;
+    gbm_open();
+    for (uint8_t i = 0; i < 32; i++) out[i] = hal_gb_read((uint16_t)(0x0120 + i));          /* 窓（前） */
+    if (out[0] != 0x21 || out[5] != 0x87 || out[6] != 0x78 || out[7] != 0x5A) { gbm_cmd(0x08); hal_gb_idle(); return MRP1_E_UNSUPPORTED; }
+    gbm_cmd(0x04); gbm_cmd(0x10);
+    fw(0x5555, 0xAA); fw(0x2AAA, 0x55); fw(0x5555, 0x90);
+    obs_read_id(out + 32);                                                                  /* ID 読み（/WP の前、対照） */
+    fw(0x0000, 0xF0);
+    if (out[32] != 0xC2 || out[33] != 0x89) { gbm_cmd(0x11); gbm_exit(); return MRP1_E_VERIFY; }   /* 思ったフラッシュではない：窓の手順は送らない */
+    gbm_cmd(0x11);
+    W(0x0125, 0x62); W(0x0126, 0x04); gbm_cmd(0x0A);                                       /* /WP の手順 1（仮説） */
+    gbm_cmd(0x02);                                                                          /* /WP の手順 2（仮説） */
+    for (uint8_t i = 0; i < 32; i++) out[40 + i] = hal_gb_read((uint16_t)(0x0120 + i));    /* 窓（/WP のあと） */
+    gbm_cmd(0x10);
+    fw(0x5555, 0xAA); fw(0x2AAA, 0x55); fw(0x5555, 0x90);
+    obs_read_id(out + 72);                                                                  /* ID 読み（/WP のあと） */
+    fw(0x0000, 0xF0);
+    fw(0x5555, 0xAA); fw(0x2AAA, 0x55); fw(0x5555, 0x60);
+    fw(0x5555, 0xAA); fw(0x2AAA, 0x55); fw(0x5555, 0x90);
+    obs_read_id(out + 80);                                                                  /* 前置きのあとの ID 読み（/WP のあと） */
+    fw(0x0000, 0xF0); fw(0x0000, 0xF0);
+    fw(0x5555, 0xAA); fw(0x2AAA, 0x55); fw(0x5555, 0x77);
+    fw(0x5555, 0xAA); fw(0x2AAA, 0x55); fw(0x5555, 0x77);
+    obs_read(out + 88);                                                                     /* 地図を読む命令のあと（/WP のあと） */
+    fw(0x0000, 0xF0);
+    gbm_cmd(0x11);
+    gbm_exit();
+    gbm_open();
+    for (uint8_t i = 0; i < 32; i++) out[96 + i] = hal_gb_read((uint16_t)(0x0120 + i));    /* 窓（閉じて開け直したあと） */
+    gbm_cmd(0x08);
+    hal_gb_idle();
+    out[128] = 1;
+    return MRP1_OK;
 }
 
 uint8_t gb_begin(uint8_t space, uint8_t mode, uint32_t total) {

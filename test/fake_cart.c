@@ -224,6 +224,8 @@ void hal_gb_write(uint16_t a, uint8_t v) {
                 else if (c == 0x08) fk.gbMmcOn = 0;
                 else if (c == 0x10) fk.gbMbcOff = 1;
                 else if (c == 0x11) fk.gbMbcOff = 0;
+                else if (c == 0x0A && fk.gbRegs[5] == 0x62 && fk.gbRegs[6] == 0x04) { fk.gbWpStep = 1; fk.gbWpCmds++; }   /* /WP の手順 1（仮説） */
+                else if (c == 0x02 && fk.gbWpStep == 1) { fk.gbWp = 1; fk.gbWpStep = 0; fk.gbWpCmds++; }               /* /WP の手順 2（仮説） */
                 else fk.gbBadCmds++;
             }
         }
