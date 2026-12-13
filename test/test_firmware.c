@@ -556,6 +556,7 @@ static void t_gbmem_w1(void) {
 /* W2：隠れた地図の FF の項目に足す（仮想空間。書き方は nocash の報告の仮説） */
 static void gbmem_map_like_rico(void) {
     static const uint8_t ten[10] = { 0x01, 0x00, 0x30, 0x40, 0x00, 0x03, 0x24, 0x09, 0x10, 0x58 };
+    fk.gbMapBuf256 = 1;   /* このブランチの仮説：地図のバッファは 256 バイト（最後の位置への 2 回目で書き始める） */
     memset(fk.gbMap, 0xFF, 256);
     fk.gbMap[0] = 0xA8; fk.gbMap[1] = 0x00; fk.gbMap[2] = 0x00;   /* 項目 0：メニュー */
     fk.gbMap[3] = 0x2C; fk.gbMap[4] = 0x04; fk.gbMap[5] = 0x00;   /* 項目 1：カービィ */
@@ -627,6 +628,15 @@ static void t_gbmem_w2(void) {
     CHECK(rc == MRP1_E_VERIFY && bad == 2 && C.map.valid && C.map.entry == 2 && C.map.rb[0] == 0xFF && C.map.rb[1] == 0x0C && C.map.rb[2] == 0xFF,
           "W2 記録：一部だけ変わった形が読み戻しで分かる（%d、%u）", rc, bad);
     fk.gbMapOnly = 0;
+    /* 長さ 256 の候補：128 バイトのチップ（今までの偽カート）では書き始めず、照合で止まる。地図は変わらない */
+    gbmem_fresh(); gbmem_map_like_rico(); fk.gbMapBuf256 = 0; memcpy(before, fk.gbMap, 256);
+    rc = mrp1c_write_map(&C, want, &bad);
+    CHECK(rc == MRP1_E_VERIFY && memcmp(before, fk.gbMap, 256) == 0 && fk.gbMapErase == 0 && fk.gbUnprot == 0, "W2 256：128 バイトのチップでは書けず、照合で止まる。地図は変わらない（%d）", rc);
+    CHECK(fk.gbFlashMode == 0 && !fk.gbMbcOff && !fk.gbMmcOn, "W2 256：止まっても元どおり");
+    /* 地図の後半が FF でなければ書かない（FF を書き直す前提が崩れる） */
+    gbmem_fresh(); gbmem_map_like_rico(); fk.gbMap[0xC0] = 0x12; memcpy(before, fk.gbMap, 256);
+    rc = mrp1c_write_map(&C, want, &bad);
+    CHECK(rc == MRP1_E_RANGE && fk.gb60 == 0 && memcmp(before, fk.gbMap, 256) == 0, "W2 256：地図の後半が FF でなければ、命令を送らずに断る（%d）", rc);
     /* 窓のしるし・ID が違えば書かない */
     gbmem_fresh(); gbmem_map_like_rico(); fk.gbNoSig = 1;
     CHECK(mrp1c_write_map(&C, want, &bad) == MRP1_E_UNSUPPORTED && fk.gb60 == 0, "W2：窓のしるしが見えなければ書かない");

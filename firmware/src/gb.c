@@ -741,6 +741,7 @@ static uint8_t write_flash(uint32_t addr, const uint8_t *data, uint16_t len, uin
    - 今の地図と違ってよいのは、項目 1〜7（03〜17）のうち今は FF の項目だけ（FF からビットを落とすだけ。消す必要がない）
    - 地図を消す（60 のあと 04）・保護を外す（60 のあと 40）・保護の窓（0A・02）は送らない
    - 書いたら地図を読み戻して 128 バイトを照合。違ったら止める */
+#define MAPW_ALL 256u   /* 地図の全部の長さ */
 static GbMapDiag md;
 const GbMapDiag *gb_map_diag(void) { return &md; }
 static void map_read(uint8_t *out, uint16_t len) {
@@ -768,12 +769,14 @@ static uint8_t write_map(uint32_t addr, const uint8_t *d, uint16_t len, uint16_t
         (void)flashid_at(1, &mk, &dv);
         if (mk != 0xC2 || dv != 0x89) rc = MRP1_E_UNSUPPORTED;
     }
-    uint8_t cur[MRP1_MAPW_LEN];
+    uint8_t cur[MAPW_ALL];                         /* 地図の 256 バイト全部（2026-12-13 の候補：長さ 256 で書く） */
     uint8_t change = 0;
     if (rc == MRP1_OK) {
         gbm_cmd(0x11); W(0x2000, 1); gbm_cmd(0x10);   /* 命令（5555）は奇数のバンクで */
-        map_read(cur, MRP1_MAPW_LEN);
+        map_read(cur, MAPW_ALL);
         if (cur[0x7F] != 0x00) rc = MRP1_E_RANGE;      /* 地図の形がおかしい：書かない */
+        for (uint16_t i = MRP1_MAPW_LEN; i < MAPW_ALL && rc == MRP1_OK; i++)
+            if (cur[i] != 0xFF) rc = MRP1_E_RANGE;     /* 後半が全部 FF のときだけ（FF を書き直しても何も変わらない）。違えば書かない */
         for (uint8_t i = 0; i < MRP1_MAPW_LEN && rc == MRP1_OK; i++) {
             if (d[i] == cur[i]) continue;
             uint8_t e = (uint8_t)(i / 3);
@@ -786,31 +789,33 @@ static uint8_t write_map(uint32_t addr, const uint8_t *d, uint16_t len, uint16_t
     }
     uint16_t bad = 0;
     if (rc == MRP1_OK && change) {
-        int16_t k = MRP1_MAPW_LEN - 1;                 /* 書き始めの合図の位置（W1 と同じ：最後のバイトによっては位置を変える） */
-        while (k >= 0 && d[k] == 0xF0) k--;
+        /* 256 バイト全部を送る。前半は本体からの 128 バイト、後半は今の地図（全部 FF）。合図の位置は最後の F0 でないバイト */
+        int16_t k = MAPW_ALL - 1;
+        while (k >= 0 && (k < (int16_t)MRP1_MAPW_LEN ? d[k] : 0xFF) == 0xF0) k--;
         if (k < 0) rc = MRP1_E_UNSUPPORTED;
         else {
             md.pre7F = hal_gb_read(0x007F); md.pre104 = hal_gb_read(0x0104);   /* 見るだけ：命令の直前の読み方の状態 */
             fw(0x5555, 0xAA); fw(0x2AAA, 0x55); fw(0x5555, 0x60);
             fw(0x5555, 0xAA); fw(0x2AAA, 0x55); fw(0x5555, 0xE0);
-            for (uint8_t i = 0; i < MRP1_MAPW_LEN; i++) if (i != k) fw(i, d[i]);
-            fw((uint16_t)k, d[k]);
-            fw((uint16_t)k, d[k]);
+            for (uint16_t i = 0; i < MAPW_ALL; i++) if ((int16_t)i != k) fw(i, i < MRP1_MAPW_LEN ? d[i] : 0xFF);
+            uint8_t dk = k < (int16_t)MRP1_MAPW_LEN ? d[k] : 0xFF;
+            fw((uint16_t)k, dk);
+            fw((uint16_t)k, dk);
             uint16_t t;
             for (t = 0; t < 4000; t++) {               /* 書き終わりを待つ（W1 と同じ待ち方。最後は照合だけで決める） */
                 uint8_t v = hal_gb_read((uint16_t)k);
                 if (md.npoll < 8) { md.alt[md.npoll] = hal_gb_read(0x0104); md.poll[md.npoll++] = v; }   /* 見るだけの記録 */
-                if (v == d[k]) break;
-                if (v & 0x80) { fw(0x0000, 0xF0); md.f0++; if (hal_gb_read((uint16_t)k) == d[k]) break; }
+                if (v == dk) break;
+                if (v & 0x80) { fw(0x0000, 0xF0); md.f0++; if (hal_gb_read((uint16_t)k) == dk) break; }
                 hal_delay_us(50);
             }
             md.polls = t;
             fw(0x0000, 0xF0); fw(0x0000, 0xF0);
             for (uint8_t t = 0; t <= 100; t++) {       /* 読み戻して照合。合わなければ 1 ms ずつ最大 100 回読み直す（読むだけ） */
                 if (t) hal_delay_us(1000);
-                map_read(cur, MRP1_MAPW_LEN);
+                map_read(cur, MAPW_ALL);
                 bad = 0;
-                for (uint8_t i = 0; i < MRP1_MAPW_LEN; i++) if (cur[i] != d[i]) bad++;
+                for (uint16_t i = 0; i < MAPW_ALL; i++) if (cur[i] != (i < MRP1_MAPW_LEN ? d[i] : 0xFF)) bad++;   /* 後半が FF のままかも照合 */
                 if (!bad) { if (t) fd.late++; break; }
             }
             for (uint8_t i = 0; i < 8; i++) fd.head[i] = cur[i];
