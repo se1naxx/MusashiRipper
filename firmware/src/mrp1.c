@@ -123,6 +123,13 @@ static void handle(uint8_t seq, uint8_t cmd, const uint8_t *p, uint16_t n) {
             wr32(o + 3, d->failAddr); wr16(o + 7, d->ok); wr16(o + 9, d->late);
             for (uint8_t i = 0; i < 8; i++) o[11 + i] = d->head[i];
             olen = 19;
+            if (p[0] == MRP1_SPACE_MAPW) {   /* 地図（W2）：変えた項目・その読み戻し 3 バイト・待った回数・返した値の数・最初の 8 回の値（見るだけ） */
+                const GbMapDiag *m = gb_map_diag();
+                o[19] = m->entry; o[20] = m->rb[0]; o[21] = m->rb[1]; o[22] = m->rb[2];
+                o[23] = m->polls; o[24] = m->npoll;
+                for (uint8_t i = 0; i < 8; i++) o[25 + i] = m->poll[i];
+                olen = 33;
+            }
         }
         break;
     }

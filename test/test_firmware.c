@@ -579,6 +579,9 @@ static void t_gbmem_w2(void) {
     int chg = 0; for (int i = 0; i < 128; i++) if (fk.gbMap[i] != before[i]) chg++;
     CHECK(chg == 3 && fk.gbMap[0x6E] == 0x01 && fk.gbMap[0x77] == 0x58 && fk.gbMap[0x7F] == 0x00, "W2：変わったのは項目 2 の 3 バイトだけ（%d）。10 バイトと終わりはそのまま", chg);
     CHECK(fk.gbMapWrites == 1 && fk.gb60 == 1, "W2：地図に 1 回書いた");
+    CHECK(C.map.valid && C.map.entry == 2 && C.map.rb[0] == 0x00 && C.map.rb[1] == 0x0C && C.map.rb[2] == 0x00,
+          "W2 記録：変えた項目 2 と、その読み戻し 3 バイトが答えに入る（%u）", C.map.entry);
+    CHECK(C.map.npoll >= 1 && C.map.npoll <= 8, "W2 記録：待つあいだの値を記録した（%u 回）", C.map.npoll);
     CHECK(fk.gbMapErase == 0, "W2：地図を消す命令（60 のあと 04）は 0 回");
     CHECK(fk.gbUnprot == 0 && fk.gbProt == 0x0003, "W2：ブロック 0 の保護を外す命令（60 のあと 40）は 0 回。保護はそのまま");
     CHECK(fk.gbBadCmds == 0 && fk.gbFlashBad == 0 && fk.gbTriggers == 0, "W2：保護の窓（0A・02）・本体を書く・ほかの命令は 0 回");
@@ -590,6 +593,7 @@ static void t_gbmem_w2(void) {
     /* もう同じ地図：命令を送らずに済ませる */
     rc = mrp1c_write_map(&C, want, &bad);
     CHECK(rc == 0 && fk.gb60 == 1 && fk.gbMapWrites == 1, "W2：同じ地図なら書かずに済ませる（%d）", rc);
+    CHECK(C.map.valid && C.map.entry == 0xFF && C.map.npoll == 0, "W2 記録：書かなかったときは、項目なし・値なし");
     /* 断る：FF でない項目・項目 0・10 バイト・終わり・項目のあと */
     static const struct { int at; uint8_t v; const char *why; } ng[] = {
         { 4, 0x08, "カービィの項目（FF でない）" }, { 0, 0x28, "メニューの項目 0" }, { 0x70, 0x20, "10 バイト" },
@@ -612,6 +616,8 @@ static void t_gbmem_w2(void) {
     gbmem_fresh(); gbmem_map_like_rico(); fk.gbMapFail = 1; memcpy(before, fk.gbMap, 256);
     rc = mrp1c_write_map(&C, want, &bad);
     CHECK(rc == MRP1_E_VERIFY && bad == 3 && memcmp(before, fk.gbMap, 256) == 0 && C.flash.failAddr == 0, "W2：照合が合わなければ止める（%d、%u）", rc, bad);
+    CHECK(C.map.valid && C.map.entry == 2 && C.map.rb[0] == 0xFF && C.map.rb[1] == 0xFF && C.map.rb[2] == 0xFF,
+          "W2 記録：効かなかったときは、項目 2 の読み戻しが FF のままと分かる");
     CHECK(fk.gbFlashMode == 0 && !fk.gbMbcOff && !fk.gbMmcOn && fk.gbMapErase == 0, "W2：止めたあとも元どおり。消さない");
     fk.gbMapFail = 0;
     /* 窓のしるし・ID が違えば書かない */

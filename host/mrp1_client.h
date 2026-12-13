@@ -62,6 +62,8 @@ typedef struct Mrp1Client {
     uint32_t resends;                 /* 送り直した回数（テストが見る） */
     /* フラッシュに書いたときの様子（mrp1c_write_flash が埋める） */
     struct { uint32_t failAddr; uint32_t late; uint8_t head[8]; uint8_t valid; } flash;
+    /* 地図に書いたときの見るだけの記録（mrp1c_write_map が埋める。古いファームなら valid = 0） */
+    struct { uint8_t valid, entry, rb[3], polls, npoll, poll[8]; } map;
 } Mrp1Client;
 
 void mrp1c_init(Mrp1Client *c, const Mrp1Io *io);

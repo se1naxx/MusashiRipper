@@ -210,6 +210,7 @@ int mrp1c_write_map(Mrp1Client *c, const uint8_t *data, uint32_t *mismatch) {
     uint8_t p[5 + MRP1_MAPW_LEN];
     c->flash.failAddr = 0xFFFFFFFFu; c->flash.late = 0; c->flash.valid = 0;
     for (int i = 0; i < 8; i++) c->flash.head[i] = 0;
+    c->map.valid = 0;
     uint32_t blk = c->info.maxBlock ? c->info.maxBlock : MRP1_MAX_BLOCK;
     if (blk < MRP1_MAPW_LEN) return MRP1_E_UNSUPPORTED;       /* チビ：128 バイトを 1 度に送れない */
     p[0] = MRP1_SPACE_MAPW; p[1] = MRP1_MODE_WRITE; wr32(p + 2, MRP1_MAPW_LEN);
@@ -224,6 +225,12 @@ int mrp1c_write_map(Mrp1Client *c, const uint8_t *data, uint32_t *mismatch) {
         c->flash.late = rd16(c->resp + 9);
         c->flash.failAddr = rd32(c->resp + 3);
         for (int i = 0; i < 8; i++) c->flash.head[i] = c->resp[11 + i];
+    }
+    if (c->respLen >= 33) {   /* 見るだけの記録（新しいファーム） */
+        c->map.valid = 1; c->map.entry = c->resp[19];
+        for (int i = 0; i < 3; i++) c->map.rb[i] = c->resp[20 + i];
+        c->map.polls = c->resp[23]; c->map.npoll = c->resp[24] > 8 ? 8 : c->resp[24];
+        for (int i = 0; i < 8; i++) c->map.poll[i] = c->resp[25 + i];
     }
     return rc;
 }
