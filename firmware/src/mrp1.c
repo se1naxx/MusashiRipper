@@ -131,7 +131,8 @@ static void handle(uint8_t seq, uint8_t cmd, const uint8_t *p, uint16_t n) {
                 o[34] = m->pre7F; o[35] = m->pre104;
                 for (uint8_t i = 0; i < 8; i++) o[36 + i] = m->alt[i];
                 wr16(o + 44, m->f0);
-                olen = 46;
+                o[46] = m->s1; o[47] = m->s2; o[48] = m->s3;
+                olen = 49;
             }
         }
         break;

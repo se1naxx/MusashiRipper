@@ -757,7 +757,7 @@ static uint8_t write_map(uint32_t addr, const uint8_t *d, uint16_t len, uint16_t
     if (addr != 0 || len != MRP1_MAPW_LEN) return MRP1_E_ORDER;
     md.entry = 0xFF; md.rb[0] = md.rb[1] = md.rb[2] = 0xFF; md.polls = 0; md.npoll = 0;
     for (uint8_t i = 0; i < 8; i++) { md.poll[i] = 0; md.alt[i] = 0; }
-    md.pre7F = md.pre104 = 0; md.f0 = 0;
+    md.pre7F = md.pre104 = 0; md.f0 = 0; md.s1 = md.s2 = md.s3 = 0;
     gbm_open();
     uint8_t rc = MRP1_OK;
     if (hal_gb_read(0x0120) != 0x21 || hal_gb_read(0x0125) != 0x87 || hal_gb_read(0x0126) != 0x78 || hal_gb_read(0x0127) != 0x5A)
@@ -791,9 +791,14 @@ static uint8_t write_map(uint32_t addr, const uint8_t *d, uint16_t len, uint16_t
         if (k < 0) rc = MRP1_E_UNSUPPORTED;
         else {
             md.pre7F = hal_gb_read(0x007F); md.pre104 = hal_gb_read(0x0104);   /* 見るだけ：命令の直前の読み方の状態 */
+            /* 命令の途中で 0104 を読む（2026-12-13 の案：チップがどこまで命令を受け付けたかを見る。見るだけ）。
+               読みをはさむと命令がほどけるチップもあるので、命令の形を 1 点変えたものとして扱う */
             fw(0x5555, 0xAA); fw(0x2AAA, 0x55); fw(0x5555, 0x60);
+            md.s1 = hal_gb_read(0x0104);               /* 前置きのあと */
             fw(0x5555, 0xAA); fw(0x2AAA, 0x55); fw(0x5555, 0xE0);
+            md.s2 = hal_gb_read(0x0104);               /* 書く命令のあと（データの前） */
             for (uint8_t i = 0; i < MRP1_MAPW_LEN; i++) if (i != k) fw(i, d[i]);
+            md.s3 = hal_gb_read(0x0104);               /* データを入れたあと（合図の前） */
             fw((uint16_t)k, d[k]);
             fw((uint16_t)k, d[k]);
             uint16_t t;

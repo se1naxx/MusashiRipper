@@ -237,6 +237,8 @@ int mrp1c_write_map(Mrp1Client *c, const uint8_t *data, uint32_t *mismatch) {
             for (int i = 0; i < 8; i++) c->map.alt[i] = c->resp[36 + i];
             c->map.f0 = rd16(c->resp + 44);
         }
+        c->map.ext3 = 0;
+        if (c->respLen >= 49) { c->map.ext3 = 1; for (int i = 0; i < 3; i++) c->map.s[i] = c->resp[46 + i]; }
         if (c->map.entry != 0xFF && (c->map.entry < 1 || c->map.entry > 7)) c->map.valid = 0;   /* 項目は 1〜7 だけ。ほかは信用しない */
     }
     return rc;

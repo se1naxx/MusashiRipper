@@ -151,6 +151,11 @@ uint8_t hal_gb_read(uint16_t a) {
         uint32_t fa = a < 0x4000 ? a : ((fk.bank1 & 0x3F) * 0x4000u + (a - 0x4000u));
         switch (fa & 3) { case 0: return fk.gbMaker; case 1: return fk.gbDevice; case 2: return (fk.gbProt >> (fa >> 16)) & 1; default: return 0; }
     }
+    if (fk.kind == FK_GBMEM && fk.gbMbcOff && (fk.gbPre60 || fk.gbFlashMode == 6)) {   /* 命令の途中 */
+        uint8_t st = fk.gbPre60 ? 0x61 : 0x6E;
+        if (fk.gbReadBreaks) { fk.gbPre60 = 0; fk.gbFlashStep = 0; if (fk.gbFlashMode == 6) fk.gbFlashMode = 0; }
+        if (fk.gbShowState) return st;
+    }
     if (fk.kind == FK_GBMEM && fk.gbFlashMode == 2) return fk.gbMap[a & 0xFF];
     if (fk.kind == FK_GBMEM && fk.gbFlashMode == 4) {   /* 仮説の答え方：状態（途中は 00、終わると 80） */
         if (fk.gbBusy) { fk.gbBusy--; return 0x00; }
@@ -282,7 +287,7 @@ void hal_gb_write(uint16_t a, uint8_t v) {
                     if (v == 0x40) { fk.gbUnprot++; fk.gbProt &= ~0x0003u; return; }
                     fk.gbFlashBad++; return;
                 }
-                if (v == 0x60) { fk.gb60++; fk.gbPre60 = 1; return; }
+                if (v == 0x60) { fk.gb60++; if (!fk.gbIgnore60) fk.gbPre60 = 1; return; }
                 if (v == 0x90) { fk.gbFlashMode = 1; return; }
                 if (v == 0xA0) { fk.gbFlashMode = 3; memset(fk.gbBuf, 0xFF, 128); memset(fk.gbBufCnt, 0, 128); fk.gbBufBase = 0xFFFFFFFFu; fk.gbBuf7F = 0; return; }
                 if (v == 0x77) { fk.gb77++; if (++fk.gbHidden77 == 2) fk.gbFlashMode = 2; return; }
