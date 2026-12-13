@@ -140,6 +140,7 @@ void hal_gb_power(int on) {
     fk_vcc5 = on ? 1 : 0;
 }
 
+#define FKCMD(fa, x) (fk.gbLowDecode ? (((fa) & 0x7FFu) == ((x) & 0x7FFu)) : (((fa) & 0x7FFFu) == (x)))
 uint8_t hal_gb_read(uint16_t a) {
     if (!fk_vcc5) fk_power_violations++;
     if (!fk.present) return 0xFF;
@@ -150,6 +151,10 @@ uint8_t hal_gb_read(uint16_t a) {
     if (fk.kind == FK_GBMEM && fk.gbFlashMode == 1) {   /* ID を読む：下 2 ビットで メーカー・品番・保護 */
         uint32_t fa = a < 0x4000 ? a : ((fk.bank1 & 0x3F) * 0x4000u + (a - 0x4000u));
         switch (fa & 3) { case 0: return fk.gbMaker; case 1: return fk.gbDevice; case 2: return (fk.gbProt >> (fa >> 16)) & 1; default: return 0; }
+    }
+    if (fk.kind == FK_GBMEM && fk.gbPre60 && fk.gbPre60Show) return 0x80;
+    if (fk.kind == FK_GBMEM && fk.gbFlashMode == 8) {   /* 地図の場所の ID 読み（仮）：下 2 ビットで メーカー・品番・地図の保護 */
+        switch (a & 3) { case 0: return fk.gbMaker; case 1: return fk.gbDevice; case 2: return fk.gbMapProt ? 0xC2 : 0x00; default: return 0; }
     }
     if (fk.kind == FK_GBMEM && fk.gbFlashMode == 2) return fk.gbMap[a & 0xFF];
     if (fk.kind == FK_GBMEM && fk.gbFlashMode == 4) {   /* 仮説の答え方：状態（途中は 00、終わると 80） */
@@ -219,6 +224,8 @@ void hal_gb_write(uint16_t a, uint8_t v) {
                 else if (c == 0x08) fk.gbMmcOn = 0;
                 else if (c == 0x10) fk.gbMbcOff = 1;
                 else if (c == 0x11) fk.gbMbcOff = 0;
+                else if (c == 0x0A && fk.gbRegs[5] == 0x62 && fk.gbRegs[6] == 0x04) { fk.gbWpStep = 1; fk.gbWpCmds++; }   /* /WP の手順 1（仮説） */
+                else if (c == 0x02 && fk.gbWpStep == 1) { fk.gbWp = 1; fk.gbWpStep = 0; fk.gbWpCmds++; }               /* /WP の手順 2（仮説） */
                 else fk.gbBadCmds++;
             }
         }
@@ -228,7 +235,20 @@ void hal_gb_write(uint16_t a, uint8_t v) {
                 return;
             }
             uint32_t fa = a < 0x4000 ? a : ((fk.bank1 & 0x3F) * 0x4000u + (a - 0x4000u));
-            if (v == 0xF0 && fk.gbFlashMode != 3) { fk.gbFlashStep = 0; fk.gbFlashMode = 0; fk.gbHidden77 = 0; return; }
+            if (v == 0xF0 && fk.gbFlashMode != 3 && fk.gbFlashMode != 6) { fk.gbFlashStep = 0; fk.gbFlashMode = 0; fk.gbHidden77 = 0; fk.gbPre60 = 0; fk.gbPre60Seen = 0; return; }
+            if (fk.gbFlashMode == 6) {     /* 地図のバッファ（0000〜007F）。同じ位置への 2 回目で書き始める（W1 と同じ仮説）。F0 では書かない */
+                if (fa >= 0x80) { fk.gbFlashBad++; return; }
+                if (fk.gbBufCnt[fa] >= 1) {
+                    if (v == 0xF0) { fk.gbF0Abort++; fk.gbFlashMode = 0; return; }
+                    if (fk.gbMapOnly) fk.gbMap[fk.gbMapOnly - 1] &= fk.gbBuf[fk.gbMapOnly - 1];
+                    else if (!fk.gbMapFail) for (int i = 0; i < 128; i++) fk.gbMap[i] &= fk.gbBuf[i];
+                    fk.gbMapWrites++;
+                    fk.gbFlashMode = 4; fk.gbBusy = 5; fk.gbBusyAddr = fa; fk.gbBusyVal = v;
+                    return;
+                }
+                fk.gbBuf[fa] = v; fk.gbBufCnt[fa]++;
+                return;
+            }
             if (fk.gbFlashMode == 3) {     /* 書くバッファに入れる。最後の位置（7F）への 2 回目で書き始める */
                 uint32_t base = fa & ~0x7Fu;
                 int rep = fk.gbTrigAny ? fk.gbBufCnt[fa & 0x7F] >= 1 : ((fa & 0x7F) == 0x7F && fk.gbBuf7F >= 1);
@@ -258,11 +278,21 @@ void hal_gb_write(uint16_t a, uint8_t v) {
             if (fk.gbFlashMode == 4) { if (v == 0xF0 && fk.gbBusy == 0) { fk.gbFlashMode = 0; fk.gbFlashStep = 0; } return; }
             if (fk.gbFlashMode == 5) { if (fk.gbBusy == 0) { fk.gbFlashMode = 0; fk.gbFlashStep = 0; } return; }   /* 途中の書き込みは無視 */
             if (fk.gbIdA14Only && fa > 0x7FFF) { fk.gbFlashStep = 0; return; }   /* 上のビットも見るチップ：命令にならない */
-            if (fk.gbFlashStep == 0 && (fa & 0x7FFF) == 0x5555 && v == 0xAA) { fk.gbFlashStep = 1; return; }
-            if (fk.gbFlashStep == 1 && (fa & 0x7FFF) == 0x2AAA && v == 0x55) { fk.gbFlashStep = 2; return; }
-            if (fk.gbFlashStep == 2 && (fa & 0x7FFF) == 0x5555) {
+            if (fk.gbFlashStep == 0 && FKCMD(fa, 0x5555) && v == 0xAA) { fk.gbFlashStep = 1; return; }
+            if (fk.gbFlashStep == 1 && FKCMD(fa, 0x2AAA) && v == 0x55) { fk.gbFlashStep = 2; return; }
+            if (fk.gbFlashStep == 2 && FKCMD(fa, 0x5555)) {
                 fk.gbFlashStep = 0;
-                if (v == 0x90) { fk.gbFlashMode = 1; return; }
+                if (fk.gbPre60) {          /* AA 55 60 のあとの 2 つ目 */
+                    fk.gbPre60 = 0;
+                    if (v == 0xE0) { fk.gbFlashMode = 6; memset(fk.gbBuf, 0xFF, 128); memset(fk.gbBufCnt, 0, 128); return; }
+                    if (v == 0x04) { fk.gbMapErase++; memset(fk.gbMap, 0xFF, 256); return; }
+                    if (v == 0x40) { fk.gbUnprot++; fk.gbProt &= ~0x0003u; return; }
+                    if (v == 0x90 && fk.gbPre60Id) { fk.gbFlashMode = 8; return; }   /* 地図の場所の ID 読み（仮） */
+                    if (v == 0x60 && fk.gbPre60Twice) { fk.gb60++; fk.gbPre60Seen = 1; return; }   /* 前置き 2 回（仮）：次の 90 で地図の場所の ID 読み */
+                    fk.gbFlashBad++; return;
+                }
+                if (v == 0x60) { fk.gb60++; fk.gbPre60 = 1; return; }
+                if (v == 0x90) { if (fk.gbPre60Seen) { fk.gbPre60Seen = 0; fk.gbFlashMode = 8; return; } fk.gbFlashMode = 1; return; }
                 if (v == 0xA0) { fk.gbFlashMode = 3; memset(fk.gbBuf, 0xFF, 128); memset(fk.gbBufCnt, 0, 128); fk.gbBufBase = 0xFFFFFFFFu; fk.gbBuf7F = 0; return; }
                 if (v == 0x77) { fk.gb77++; if (++fk.gbHidden77 == 2) fk.gbFlashMode = 2; return; }
                 fk.gbFlashBad++; return;      /* 90・77 以外（書く・消す・保護を変える…）はすべて数える */

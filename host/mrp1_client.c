@@ -176,7 +176,7 @@ int mrp1c_write_flash(Mrp1Client *c, uint32_t start, const uint8_t *data, uint32
     int rc = mrp1c_call(c, MRP1_BEGIN, p, 10, mrp1c_timeouts.reply);
     if (rc != MRP1_OK) return rc;
     uint32_t done = 0;
-    c->flash.failAddr = 0xFFFFFFFFu; c->flash.late = 0; c->flash.valid = 0;
+    c->flash.failAddr = 0xFFFFFFFFu; c->flash.late = 0; c->flash.valid = 0; c->flash.wrec = 0;
     for (int i = 0; i < 8; i++) c->flash.head[i] = 0;
     progress(k, 0, len);
     while (done < len) {
@@ -196,6 +196,11 @@ int mrp1c_write_flash(Mrp1Client *c, uint32_t start, const uint8_t *data, uint32
             c->flash.late += rd16(c->resp + 9);
             uint32_t fa = rd32(c->resp + 3);
             if (fa != 0xFFFFFFFFu) { c->flash.failAddr = fa; for (int i = 0; i < 8; i++) c->flash.head[i] = c->resp[11 + i]; }
+            if (c->respLen >= 33 && c->resp[19] && !c->flash.wrec) {   /* 最初に書いたページの待ち（最初の 1 回だけ取っておく） */
+                c->flash.wrec = 1; c->flash.wpolls = rd16(c->resp + 20); c->flash.wnpoll = c->resp[22] > 8 ? 8 : c->resp[22];
+                for (int i = 0; i < 8; i++) c->flash.wpoll[i] = c->resp[23 + i];
+                c->flash.wf0 = rd16(c->resp + 31);
+            }
         }
         if (rc != MRP1_OK) {
             if (c->respLen >= 3) *mismatch = rd16(c->resp + 1);
@@ -207,6 +212,44 @@ int mrp1c_write_flash(Mrp1Client *c, uint32_t start, const uint8_t *data, uint32
         progress(k, done, len);
     }
     return mrp1c_call(c, MRP1_COMMIT, 0, 0, mrp1c_timeouts.reply);
+}
+
+/* GB メモリの隠れた地図の前半 128 バイトを書く（W2：今は FF の項目に足すだけ。ほかが今と違えばファームが断る） */
+int mrp1c_write_map(Mrp1Client *c, const uint8_t *data, uint32_t *mismatch) {
+    *mismatch = 0;
+    uint8_t p[5 + MRP1_MAPW_LEN];
+    c->flash.failAddr = 0xFFFFFFFFu; c->flash.late = 0; c->flash.valid = 0;
+    for (int i = 0; i < 8; i++) c->flash.head[i] = 0;
+    c->map.valid = 0;
+    uint32_t blk = c->info.maxBlock ? c->info.maxBlock : MRP1_MAX_BLOCK;
+    if (blk < MRP1_MAPW_LEN) return MRP1_E_UNSUPPORTED;       /* チビ：128 バイトを 1 度に送れない */
+    p[0] = MRP1_SPACE_MAPW; p[1] = MRP1_MODE_WRITE; wr32(p + 2, MRP1_MAPW_LEN);
+    int rc = mrp1c_call(c, MRP1_BEGIN, p, 6, mrp1c_timeouts.reply);
+    if (rc != MRP1_OK) return rc;
+    p[0] = MRP1_SPACE_MAPW; wr32(p + 1, 0);
+    for (uint32_t i = 0; i < MRP1_MAPW_LEN; i++) p[5 + i] = data[i];
+    rc = mrp1c_call(c, MRP1_WRITE, p, (uint16_t)(5 + MRP1_MAPW_LEN), mrp1c_timeouts.commit);
+    if (c->respLen >= 3) *mismatch = rd16(c->resp + 1);
+    if (c->respLen >= 19) {
+        c->flash.valid = 1;
+        c->flash.late = rd16(c->resp + 9);
+        c->flash.failAddr = rd32(c->resp + 3);
+        for (int i = 0; i < 8; i++) c->flash.head[i] = c->resp[11 + i];
+    }
+    if (c->respLen >= 34) {   /* 見るだけの記録（新しいファーム） */
+        c->map.valid = 1; c->map.entry = c->resp[19];
+        for (int i = 0; i < 3; i++) c->map.rb[i] = c->resp[20 + i];
+        c->map.polls = rd16(c->resp + 23); c->map.npoll = c->resp[25] > 8 ? 8 : c->resp[25];
+        for (int i = 0; i < 8; i++) c->map.poll[i] = c->resp[26 + i];
+        c->map.ext = 0;
+        if (c->respLen >= 46) {   /* 命令の直前の状態・0104・F0 の回数（さらに新しいファーム） */
+            c->map.ext = 1; c->map.pre7F = c->resp[34]; c->map.pre104 = c->resp[35];
+            for (int i = 0; i < 8; i++) c->map.alt[i] = c->resp[36 + i];
+            c->map.f0 = rd16(c->resp + 44);
+        }
+        if (c->map.entry != 0xFF && (c->map.entry < 1 || c->map.entry > 7)) c->map.valid = 0;   /* 項目は 1〜7 だけ。ほかは信用しない */
+    }
+    return rc;
 }
 
 int mrp1c_abort(Mrp1Client *c) { return mrp1c_call(c, MRP1_ABORT, 0, 0, mrp1c_timeouts.reply); }

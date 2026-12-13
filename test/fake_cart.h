@@ -88,6 +88,22 @@ typedef struct FakeCart {
     int gbBusy;               /* 書き終わるまでの読み出し回数 */
     uint32_t gbBusyAddr; uint8_t gbBusyVal;           /* 1：書いても中身が変わらない（壊れたチップ） */          /* セクター（64 KB）ごとの保護（ビット n = セクター n） */
     uint32_t gbFlashBad;      /* 書く・消す命令（AA 55 A0 / 80）が来た回数（0 でなければいけない） */
+    /* 地図を書く仮説（nocash 2016-01-24、実機で確かめる前の仮説）：AA 55 60 のあと AA 55 E0 で地図に書く（128 バイト）、
+       AA 55 60 のあと AA 55 04 で地図を消す、AA 55 60 のあと AA 55 40 でセクター 0（ブロック 0）の保護を外す */
+    int gb60;                 /* AA 55 60 が来た回数 */
+    int gbPre60;              /* 1：直前に AA 55 60 が来た */
+    int gbMapWrites;          /* 地図に書いた回数 */
+    int gbMapErase;           /* 地図を消した回数（0 でなければいけない） */
+    int gbUnprot;             /* ブロック 0 の保護を外した回数（W2 では 0 でなければいけない） */
+    int gbPre60Twice;         /* 1：前置きを 2 回続けたあとの ID 読み（90）で、地図の場所の保護を見せるチップ（観測 4 の確かめ用） */
+    int gbPre60Seen;
+    int gbWp, gbWpStep, gbWpCmds;   /* 窓の /WP の手順（仮説）：受け付けた回数と、/WP が上がったか */
+    int gbLowDecode;          /* 1：命令の番地を下 11 ビット（555・2AA）だけで見るチップ（A14 を見ない） */
+    int gbPre60Id;            /* 1：地図の前置きのあとの ID 読み（90）で、地図の場所の保護（gbMapProt）を見せるチップ */
+    int gbMapProt;
+    int gbPre60Show;          /* 1：地図の前置きを受け付けたあと、読むと状態らしい値（0x80）を見せるチップ */
+    int gbMapOnly;            /* 1 以上：地図のその位置（1 を足した値）の 1 バイトだけ書けるチップ（一部だけ変わる形） */
+    int gbMapFail;            /* 1：地図に書いても中身が変わらないチップ */
     uint32_t gb77;            /* 地図の命令が来た回数 */
     uint32_t resets;          /* /RES を入れた回数 */
     int motorOn;              /* MBC5 の振動が動いた回数 */

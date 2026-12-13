@@ -118,11 +118,27 @@ static void handle(uint8_t seq, uint8_t cmd, const uint8_t *p, uint16_t n) {
         uint16_t bad = 0;
         st = gb_write(p[0], rd32(p + 1), p + 5, (uint16_t)(n - 5), &bad);
         wr16(o + 1, bad); olen = 3;
-        if (p[0] == MRP1_SPACE_FLASH) {   /* フラッシュ：止まったページの番地・合ったページ数・待ち直したページ数・止まったページの頭 8 バイト */
+        if (p[0] == MRP1_SPACE_FLASH || p[0] == MRP1_SPACE_MAPW) {   /* フラッシュ：止まったページの番地・合ったページ数・待ち直したページ数・止まったページの頭 8 バイト */
             const GbFlashDiag *d = gb_flash_diag();
             wr32(o + 3, d->failAddr); wr16(o + 7, d->ok); wr16(o + 9, d->late);
             for (uint8_t i = 0; i < 8; i++) o[11 + i] = d->head[i];
             olen = 19;
+            if (p[0] == MRP1_SPACE_FLASH) {  /* W1 の見るだけの記録：記録したか・待った回数（2）・値の数・最初の 8 回の値・F0 の回数（2） */
+                o[19] = d->wrec; wr16(o + 20, d->wpolls); o[22] = d->wnpoll;
+                for (uint8_t i = 0; i < 8; i++) o[23 + i] = d->wpoll[i];
+                wr16(o + 31, d->wf0);
+                olen = 33;
+            }
+            if (p[0] == MRP1_SPACE_MAPW) {   /* 地図（W2）：変えた項目・その読み戻し 3 バイト・待った回数（2）・返した値の数・最初の 8 回の値（見るだけ） */
+                const GbMapDiag *m = gb_map_diag();
+                o[19] = m->entry; o[20] = m->rb[0]; o[21] = m->rb[1]; o[22] = m->rb[2];
+                wr16(o + 23, m->polls); o[25] = m->npoll;
+                for (uint8_t i = 0; i < 8; i++) o[26 + i] = m->poll[i];
+                o[34] = m->pre7F; o[35] = m->pre104;
+                for (uint8_t i = 0; i < 8; i++) o[36 + i] = m->alt[i];
+                wr16(o + 44, m->f0);
+                olen = 46;
+            }
         }
         break;
     }
