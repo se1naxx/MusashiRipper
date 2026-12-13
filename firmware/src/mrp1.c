@@ -128,7 +128,10 @@ static void handle(uint8_t seq, uint8_t cmd, const uint8_t *p, uint16_t n) {
                 o[19] = m->entry; o[20] = m->rb[0]; o[21] = m->rb[1]; o[22] = m->rb[2];
                 wr16(o + 23, m->polls); o[25] = m->npoll;
                 for (uint8_t i = 0; i < 8; i++) o[26 + i] = m->poll[i];
-                olen = 34;
+                o[34] = m->pre7F; o[35] = m->pre104;
+                for (uint8_t i = 0; i < 8; i++) o[36 + i] = m->alt[i];
+                wr16(o + 44, m->f0);
+                olen = 46;
             }
         }
         break;

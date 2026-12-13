@@ -63,7 +63,7 @@ typedef struct Mrp1Client {
     /* フラッシュに書いたときの様子（mrp1c_write_flash が埋める） */
     struct { uint32_t failAddr; uint32_t late; uint8_t head[8]; uint8_t valid; } flash;
     /* 地図に書いたときの見るだけの記録（mrp1c_write_map が埋める。古いファームなら valid = 0） */
-    struct { uint8_t valid, entry, rb[3]; uint16_t polls; uint8_t npoll, poll[8]; } map;
+    struct { uint8_t valid, entry, rb[3]; uint16_t polls; uint8_t npoll, poll[8]; uint8_t ext, pre7F, pre104, alt[8]; uint16_t f0; } map;
 } Mrp1Client;
 
 void mrp1c_init(Mrp1Client *c, const Mrp1Io *io);

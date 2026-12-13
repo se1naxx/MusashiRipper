@@ -618,6 +618,7 @@ static void t_gbmem_w2(void) {
     CHECK(rc == MRP1_E_VERIFY && bad == 3 && memcmp(before, fk.gbMap, 256) == 0 && C.flash.failAddr == 0, "W2：照合が合わなければ止める（%d、%u）", rc, bad);
     CHECK(C.map.valid && C.map.entry == 2 && C.map.rb[0] == 0xFF && C.map.rb[1] == 0xFF && C.map.rb[2] == 0xFF,
           "W2 記録：効かなかったときは、項目 2 の読み戻しが FF のままと分かる");
+    CHECK(C.map.ext && C.map.npoll >= 1 && C.map.f0 <= C.map.polls + 1, "W2 記録：直前の読み・0104・F0 の回数も答えに入る（待ち %u、F0 %u、直前 %02X %02X）", C.map.polls, C.map.f0, C.map.pre7F, C.map.pre104);
     CHECK(fk.gbFlashMode == 0 && !fk.gbMbcOff && !fk.gbMmcOn && fk.gbMapErase == 0, "W2：止めたあとも元どおり。消さない");
     fk.gbMapFail = 0;
     /* 一部だけ変わるチップ：照合で止め、読み戻しで一部だけと分かる */

@@ -231,6 +231,12 @@ int mrp1c_write_map(Mrp1Client *c, const uint8_t *data, uint32_t *mismatch) {
         for (int i = 0; i < 3; i++) c->map.rb[i] = c->resp[20 + i];
         c->map.polls = rd16(c->resp + 23); c->map.npoll = c->resp[25] > 8 ? 8 : c->resp[25];
         for (int i = 0; i < 8; i++) c->map.poll[i] = c->resp[26 + i];
+        c->map.ext = 0;
+        if (c->respLen >= 46) {   /* 命令の直前の状態・0104・F0 の回数（さらに新しいファーム） */
+            c->map.ext = 1; c->map.pre7F = c->resp[34]; c->map.pre104 = c->resp[35];
+            for (int i = 0; i < 8; i++) c->map.alt[i] = c->resp[36 + i];
+            c->map.f0 = rd16(c->resp + 44);
+        }
         if (c->map.entry != 0xFF && (c->map.entry < 1 || c->map.entry > 7)) c->map.valid = 0;   /* 項目は 1〜7 だけ。ほかは信用しない */
     }
     return rc;
