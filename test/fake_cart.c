@@ -140,6 +140,7 @@ void hal_gb_power(int on) {
     fk_vcc5 = on ? 1 : 0;
 }
 
+#define FKCMD(fa, x) (fk.gbLowDecode ? (((fa) & 0x7FFu) == ((x) & 0x7FFu)) : (((fa) & 0x7FFFu) == (x)))
 uint8_t hal_gb_read(uint16_t a) {
     if (!fk_vcc5) fk_power_violations++;
     if (!fk.present) return 0xFF;
@@ -275,9 +276,9 @@ void hal_gb_write(uint16_t a, uint8_t v) {
             if (fk.gbFlashMode == 4) { if (v == 0xF0 && fk.gbBusy == 0) { fk.gbFlashMode = 0; fk.gbFlashStep = 0; } return; }
             if (fk.gbFlashMode == 5) { if (fk.gbBusy == 0) { fk.gbFlashMode = 0; fk.gbFlashStep = 0; } return; }   /* 途中の書き込みは無視 */
             if (fk.gbIdA14Only && fa > 0x7FFF) { fk.gbFlashStep = 0; return; }   /* 上のビットも見るチップ：命令にならない */
-            if (fk.gbFlashStep == 0 && (fa & 0x7FFF) == 0x5555 && v == 0xAA) { fk.gbFlashStep = 1; return; }
-            if (fk.gbFlashStep == 1 && (fa & 0x7FFF) == 0x2AAA && v == 0x55) { fk.gbFlashStep = 2; return; }
-            if (fk.gbFlashStep == 2 && (fa & 0x7FFF) == 0x5555) {
+            if (fk.gbFlashStep == 0 && FKCMD(fa, 0x5555) && v == 0xAA) { fk.gbFlashStep = 1; return; }
+            if (fk.gbFlashStep == 1 && FKCMD(fa, 0x2AAA) && v == 0x55) { fk.gbFlashStep = 2; return; }
+            if (fk.gbFlashStep == 2 && FKCMD(fa, 0x5555)) {
                 fk.gbFlashStep = 0;
                 if (fk.gbPre60) {          /* AA 55 60 のあとの 2 つ目 */
                     fk.gbPre60 = 0;

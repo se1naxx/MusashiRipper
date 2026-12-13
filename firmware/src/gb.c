@@ -837,7 +837,7 @@ static const uint16_t obs_id[8] = { 0x0000, 0x0001, 0x0002, 0x0003, 0x4000, 0x40
 static void obs_read_id(uint8_t *o) { for (uint8_t i = 0; i < 8; i++) o[i] = hal_gb_read(obs_id[i]); }
 static uint8_t observe_map(uint32_t addr, uint16_t len, uint8_t *out) {
     if (gb_cart.mapper != MRP1_GB_GBMEM) return MRP1_E_UNSUPPORTED;
-    if (addr != 0 || (len != MRP1_MAPOBS_LEN && len != MRP1_MAPOBS2_LEN)) return MRP1_E_RANGE;
+    if (addr != 0 || (len != MRP1_MAPOBS_LEN && len != MRP1_MAPOBS2_LEN && len != MRP1_MAPOBS3_LEN)) return MRP1_E_RANGE;
     for (uint8_t i = 0; i < len; i++) out[i] = 0;
     gbm_open();
     uint8_t rc = MRP1_OK;
@@ -863,11 +863,11 @@ static uint8_t observe_map(uint32_t addr, uint16_t len, uint8_t *out) {
         uint8_t same = 1;
         for (uint8_t i = 0; i < 8; i++) if (out[24 + i] != out[i]) same = 0;
         out[32] = same; out[33] = 1;
-        if (len == MRP1_MAPOBS2_LEN) {
+        if (len >= MRP1_MAPOBS2_LEN) {
             /* 版 2（ステップ 2）：前置きのあとに ID を読む命令（90）を送り、保護の状態を読む場所も読む。
                書く（E0）・消す（04）・保護を外す（40）・保護をかける（前置きのあと 20）は送らない。
                2 回の ID 読み（前と後）が同じなら、保護は変わっていない */
-            out[33] = 2;
+            if (len == MRP1_MAPOBS2_LEN) out[33] = 2;
             obs_read_id(out + 34);                                 /* ふだん */
             fw(0x5555, 0xAA); fw(0x2AAA, 0x55); fw(0x5555, 0x90);
             obs_read_id(out + 42);                                 /* ID 読み（対照） */
@@ -883,6 +883,22 @@ static uint8_t observe_map(uint32_t addr, uint16_t len, uint8_t *out) {
             uint8_t s6 = 1, s7 = 1;
             for (uint8_t i = 0; i < 8; i++) { if (out[58 + i] != out[34 + i]) s6 = 0; if (out[66 + i] != out[42 + i]) s7 = 0; }
             out[74] = s6; out[75] = s7;
+        }
+        if (len == MRP1_MAPOBS3_LEN) {
+            /* 版 3（観測 3）：ID 読みを、命令の番地 5555 が届くバンクを変えて送る。読むだけ（ID 読みと F0 だけ）。
+               バンク 1（今まで）なら 5555 はフラッシュの 5555。バンク 2 なら 9555（A14 が 0、A15 が 1）になる */
+            out[33] = 3;
+            static const uint8_t bk[3] = { 1, 2, 1 };
+            for (uint8_t n = 0; n < 3; n++) {
+                gbm_bank(bk[n]);
+                fw(0x5555, 0xAA); fw(0x2AAA, 0x55); fw(0x5555, 0x90);
+                obs_read_id(out + 76 + n * 8);
+                fw(0x0000, 0xF0);
+            }
+            gbm_bank(1);
+            uint8_t s = 1;
+            for (uint8_t i = 0; i < 8; i++) if (out[76 + i] != out[92 + i]) s = 0;
+            out[100] = s;
         }
     }
     gbm_cmd(0x11);

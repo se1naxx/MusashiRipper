@@ -669,6 +669,19 @@ static void t_gbmem_w2(void) {
         CHECK(rc == 0 && ob[52] == (mp ? 0xC2 : 0x00) && ob[50] == 0xC2 && ob[74] == 1 && ob[75] == 1, "観測 2：地図の保護 %s が前置きのあとの ID 読みで見える（%02X）", mp ? "あり" : "なし", ob[52]);
     }
     fk.gbPre60Id = 0; fk.gbMapProt = 0;
+    /* 版 3（観測 3）：偶数バンクでの ID 読み。A14 を見るチップでは読めず、見ないチップでは読める。どちらも何も変わらない */
+    for (int low = 0; low < 2; low++) {
+        gbmem_fresh(); gbmem_map_like_rico(); fk.gbLowDecode = low; fk.gbProt = 0x0003; memcpy(before, fk.gbMap, 256);
+        uint8_t ob[101];
+        rc = mrp1c_read(&C, MRP1_SPACE_MAPOBS, 0, 101, ob, 0);
+        CHECK(rc == 0 && ob[33] == 3 && ob[100] == 1 && ob[76] == 0xC2 && ob[77] == 0x89, "観測 3：バンク 1 の ID 読み（対照）は 2 回とも同じ（%d）", rc);
+        if (low) CHECK(ob[84] == 0xC2 && ob[85] == 0x89, "観測 3：A14 を見ないチップでは、バンク 2 でも ID が読める（%02X %02X）", ob[84], ob[85]);
+        else     CHECK(ob[84] != 0xC2 && ob[84] == ob[34], "観測 3：A14 を見るチップでは、バンク 2 では ID 読みに入らない（%02X）", ob[84]);
+        CHECK(memcmp(before, fk.gbMap, 256) == 0 && fk.gbProt == 0x0003 && fk.gbMapWrites == 0 && fk.gbMapErase == 0 && fk.gbUnprot == 0 && fk.gbTriggers == 0,
+              "観測 3：地図・保護は変わらない。書く・消す・保護を外す命令は 0 回（%s）", low ? "A14 を見ない" : "A14 を見る");
+        CHECK(fk.gbFlashMode == 0 && !fk.gbMbcOff && !fk.gbMmcOn && fk.bank1 == 1, "観測 3：終わったら元どおり（バンク 1）");
+    }
+    fk.gbLowDecode = 0;
     /* GB メモリ以外・ID が違うカートでは命令を送らない */
     gbmem_fresh(); gbmem_map_like_rico(); fk.gbDevice = 0x88;
     { uint8_t ob[34]; rc = mrp1c_read(&C, MRP1_SPACE_MAPOBS, 0, 34, ob, 0);
