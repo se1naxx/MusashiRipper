@@ -703,6 +703,16 @@ static void t_gbmem_w2(void) {
       rc = mrp1c_read(&C, MRP1_SPACE_MAPOBS, 0, 142, ob, 0);
       CHECK(rc == 0 && memcmp(ob + 101, ob + 42, 8) != 0 && memcmp(ob + 101, ob + 34, 8) != 0 && ob[141] == 1, "観測 4：前置き 2 回で違う答えをするチップなら、並び 1 が ふだん とも 対照 とも違って見える"); }
     fk.gbPre60Twice = 0; fk.gbMapProt = 0;
+    /* 版 5（観測 5）：窓の 32 バイトを前と後に読む（読むだけ）。窓のしるしが見え、何も変わらず、窓は閉じて終わる */
+    gbmem_fresh(); gbmem_map_like_rico(); fk.gbProt = 0x0003; memcpy(before, fk.gbMap, 256);
+    { uint8_t ob[206];
+      rc = mrp1c_read(&C, MRP1_SPACE_MAPOBS, 0, 206, ob, 0);
+      CHECK(rc == 0 && ob[33] == 5 && ob[141] == 1, "観測 5：読めた（%d、版 %u）", rc, ob[33]);
+      CHECK(ob[142] == 0x21 && ob[147] == 0x87 && ob[148] == 0x78 && ob[149] == 0x5A && ob[174] == 0x21, "観測 5：前と後の窓で、窓のしるしが見える");
+      CHECK(memcmp(ob + 142, ob + 174, 32) == 0, "観測 5：ふつうのチップでは、前と後の窓は同じ");
+      CHECK(memcmp(before, fk.gbMap, 256) == 0 && fk.gbProt == 0x0003 && fk.gbMapWrites == 0 && fk.gbMapErase == 0 && fk.gbUnprot == 0 && fk.gbTriggers == 0,
+            "観測 5：地図・保護は変わらない");
+      CHECK(fk.gbFlashMode == 0 && !fk.gbMbcOff && !fk.gbMmcOn, "観測 5：窓は閉じて、元どおり"); }
     /* GB メモリ以外・ID が違うカートでは命令を送らない */
     gbmem_fresh(); gbmem_map_like_rico(); fk.gbDevice = 0x88;
     { uint8_t ob[34]; rc = mrp1c_read(&C, MRP1_SPACE_MAPOBS, 0, 34, ob, 0);

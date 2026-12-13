@@ -837,10 +837,11 @@ static const uint16_t obs_id[8] = { 0x0000, 0x0001, 0x0002, 0x0003, 0x4000, 0x40
 static void obs_read_id(uint8_t *o) { for (uint8_t i = 0; i < 8; i++) o[i] = hal_gb_read(obs_id[i]); }
 static uint8_t observe_map(uint32_t addr, uint16_t len, uint8_t *out) {
     if (gb_cart.mapper != MRP1_GB_GBMEM) return MRP1_E_UNSUPPORTED;
-    if (addr != 0 || (len != MRP1_MAPOBS_LEN && len != MRP1_MAPOBS2_LEN && len != MRP1_MAPOBS3_LEN && len != MRP1_MAPOBS4_LEN)) return MRP1_E_RANGE;
+    if (addr != 0 || (len != MRP1_MAPOBS_LEN && len != MRP1_MAPOBS2_LEN && len != MRP1_MAPOBS3_LEN && len != MRP1_MAPOBS4_LEN && len != MRP1_MAPOBS5_LEN)) return MRP1_E_RANGE;
     for (uint8_t i = 0; i < len; i++) out[i] = 0;
     gbm_open();
     uint8_t rc = MRP1_OK;
+    if (len == MRP1_MAPOBS5_LEN) for (uint8_t i = 0; i < 32; i++) out[142 + i] = hal_gb_read((uint16_t)(0x0120 + i));   /* 版 5：窓を開けた直後の窓（読むだけ） */
     if (hal_gb_read(0x0120) != 0x21 || hal_gb_read(0x0125) != 0x87 || hal_gb_read(0x0126) != 0x78 || hal_gb_read(0x0127) != 0x5A)
         rc = MRP1_E_UNSUPPORTED;
     gbm_cmd(0x04); gbm_cmd(0x10);
@@ -887,7 +888,7 @@ static uint8_t observe_map(uint32_t addr, uint16_t len, uint8_t *out) {
         if (len >= MRP1_MAPOBS3_LEN) {
             /* 版 3（観測 3）：ID 読みを、命令の番地 5555 が届くバンクを変えて送る。読むだけ（ID 読みと F0 だけ）。
                バンク 1（今まで）なら 5555 はフラッシュの 5555。バンク 2 なら 9555（A14 が 0、A15 が 1）になる */
-            out[33] = (len == MRP1_MAPOBS3_LEN) ? 3 : 4;
+            out[33] = (len == MRP1_MAPOBS3_LEN) ? 3 : (len == MRP1_MAPOBS4_LEN) ? 4 : 5;
             static const uint8_t bk[3] = { 1, 2, 1 };
             for (uint8_t n = 0; n < 3; n++) {
                 gbm_bank(bk[n]);
@@ -900,7 +901,7 @@ static uint8_t observe_map(uint32_t addr, uint16_t len, uint8_t *out) {
             for (uint8_t i = 0; i < 8; i++) if (out[76 + i] != out[92 + i]) s = 0;
             out[100] = s;
         }
-        if (len == MRP1_MAPOBS4_LEN) {
+        if (len >= MRP1_MAPOBS4_LEN) {
             /* 版 4（観測 4）：前置きの並びを 1 点ずつ変えて、そのあと ID 読みだけを送る（危なさの低い順）。
                書く・消す・保護を変える命令は送らない。窓の保護の命令（0A・02）も送らない */
             for (uint8_t v = 0; v < 4; v++) {
@@ -930,6 +931,12 @@ static uint8_t observe_map(uint32_t addr, uint16_t len, uint8_t *out) {
     }
     gbm_cmd(0x11);
     gbm_exit();
+    if (rc == MRP1_OK && len == MRP1_MAPOBS5_LEN) {   /* 版 5：観測が全部終わってから、窓を開け直した直後の窓（読むだけ）。読んだら閉じる */
+        gbm_open();
+        for (uint8_t i = 0; i < 32; i++) out[174 + i] = hal_gb_read((uint16_t)(0x0120 + i));
+        gbm_cmd(0x08);
+        hal_gb_idle();
+    }
     return rc;
 }
 
