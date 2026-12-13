@@ -215,10 +215,12 @@ void hal_gb_write(uint16_t a, uint8_t v) {
                 if (c == 0x09 && fk.gbRegs[1] == 0xAA && fk.gbRegs[2] == 0x55) fk.gbMmcOn = 1;
                 else if (!fk.gbMmcOn) { /* 窓が閉じているときは何も起きない */ }
                 else if (c == 0x04) { fk.gbAll = 1; fk.gbEnters++; fk.bank1 = 1; fk.ramBank = 0; fk.ramEn = 0; }
-                else if (c == 0x05) { fk.gbAll = 0; fk.bank1 = 1; }
+                else if (c == 0x05) { fk.gbAll = 0; fk.bank1 = 1; fk.gbWp = 0; }
                 else if (c == 0x08) fk.gbMmcOn = 0;
                 else if (c == 0x10) fk.gbMbcOff = 1;
                 else if (c == 0x11) fk.gbMbcOff = 0;
+                else if (c == 0x0A && fk.gbRegs[5] == 0x62 && fk.gbRegs[6] == 0x04) { fk.gbWpStep = 1; fk.gbWpCmds++; }   /* /WP の手順 1（仮説） */
+                else if (c == 0x02 && fk.gbWpStep == 1) { fk.gbWp = 1; fk.gbWpStep = 0; fk.gbWpCmds++; }               /* /WP の手順 2（仮説） */
                 else fk.gbBadCmds++;
             }
         }
@@ -233,6 +235,7 @@ void hal_gb_write(uint16_t a, uint8_t v) {
                 if (fa >= 0x80) { fk.gbFlashBad++; return; }
                 if (fk.gbBufCnt[fa] >= 1) {
                     if (v == 0xF0) { fk.gbF0Abort++; fk.gbFlashMode = 0; return; }
+                    if (fk.gbMapNeedWp && !fk.gbWp) { fk.gbMapWrites++; fk.gbFlashMode = 0; return; }   /* /WP が下がったまま：書かない */
                     if (fk.gbMapOnly) fk.gbMap[fk.gbMapOnly - 1] &= fk.gbBuf[fk.gbMapOnly - 1];
                     else if (!fk.gbMapFail) for (int i = 0; i < 128; i++) fk.gbMap[i] &= fk.gbBuf[i];
                     fk.gbMapWrites++;

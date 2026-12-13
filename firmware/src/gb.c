@@ -762,7 +762,14 @@ static uint8_t write_map(uint32_t addr, const uint8_t *d, uint16_t len, uint16_t
     uint8_t rc = MRP1_OK;
     if (hal_gb_read(0x0120) != 0x21 || hal_gb_read(0x0125) != 0x87 || hal_gb_read(0x0126) != 0x78 || hal_gb_read(0x0127) != 0x5A)
         rc = MRP1_E_UNSUPPORTED;
-    gbm_cmd(0x04); gbm_cmd(0x10);
+    gbm_cmd(0x04);
+    if (rc == MRP1_OK) {   /* 2026-12-13 リコの決定（W2 の 2 段目）：窓の /WP の手順（nocash の報告の仮説）を送ってから書く。
+                              観測で、手順のあと窓の 0122・0123 が変わり、窓を閉じて開け直すと戻ることを確かめた。
+                              送るのは窓への命令だけ。フラッシュに送る命令は診断 2 と同じ */
+        W(0x0125, 0x62); W(0x0126, 0x04); gbm_cmd(0x0A);
+        gbm_cmd(0x02);
+    }
+    gbm_cmd(0x10);
     if (rc == MRP1_OK) {
         uint8_t mk = 0, dv = 0;
         (void)flashid_at(1, &mk, &dv);

@@ -627,6 +627,14 @@ static void t_gbmem_w2(void) {
     CHECK(rc == MRP1_E_VERIFY && bad == 2 && C.map.valid && C.map.entry == 2 && C.map.rb[0] == 0xFF && C.map.rb[1] == 0x0C && C.map.rb[2] == 0xFF,
           "W2 記録：一部だけ変わった形が読み戻しで分かる（%d、%u）", rc, bad);
     fk.gbMapOnly = 0;
+    /* W2 の 2 段目：/WP が上がっていないと地図に書けないチップでも、窓の手順のあとなら項目 2 の 3 バイトだけ変わる */
+    gbmem_fresh(); gbmem_map_like_rico(); fk.gbMapNeedWp = 1; fk.gbProt = 0x0003; memcpy(before, fk.gbMap, 256);
+    rc = mrp1c_write_map(&C, want, &bad);
+    { int chg2 = 0; for (int i = 0; i < 256; i++) if (fk.gbMap[i] != before[i]) chg2++;
+      CHECK(rc == 0 && chg2 == 3 && fk.gbWpCmds == 2 && fk.gbProt == 0x0003 && fk.gbMapErase == 0 && fk.gbUnprot == 0,
+            "W2 /WP：窓の手順 0A・02 のあとに書くと、項目 2 の 3 バイトだけ変わる。保護は変わらない（%d、%d）", rc, chg2); }
+    CHECK(fk.gbWp == 0 && fk.gbFlashMode == 0 && !fk.gbMbcOff && !fk.gbMmcOn, "W2 /WP：終わったら /WP は戻り、元どおり");
+    fk.gbMapNeedWp = 0;
     /* 窓のしるし・ID が違えば書かない */
     gbmem_fresh(); gbmem_map_like_rico(); fk.gbNoSig = 1;
     CHECK(mrp1c_write_map(&C, want, &bad) == MRP1_E_UNSUPPORTED && fk.gb60 == 0, "W2：窓のしるしが見えなければ書かない");
