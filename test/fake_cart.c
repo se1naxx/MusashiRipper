@@ -152,6 +152,9 @@ uint8_t hal_gb_read(uint16_t a) {
         switch (fa & 3) { case 0: return fk.gbMaker; case 1: return fk.gbDevice; case 2: return (fk.gbProt >> (fa >> 16)) & 1; default: return 0; }
     }
     if (fk.kind == FK_GBMEM && fk.gbPre60 && fk.gbPre60Show) return 0x80;
+    if (fk.kind == FK_GBMEM && fk.gbFlashMode == 8) {   /* 地図の場所の ID 読み（仮）：下 2 ビットで メーカー・品番・地図の保護 */
+        switch (a & 3) { case 0: return fk.gbMaker; case 1: return fk.gbDevice; case 2: return fk.gbMapProt ? 0xC2 : 0x00; default: return 0; }
+    }
     if (fk.kind == FK_GBMEM && fk.gbFlashMode == 2) return fk.gbMap[a & 0xFF];
     if (fk.kind == FK_GBMEM && fk.gbFlashMode == 4) {   /* 仮説の答え方：状態（途中は 00、終わると 80） */
         if (fk.gbBusy) { fk.gbBusy--; return 0x00; }
@@ -281,6 +284,7 @@ void hal_gb_write(uint16_t a, uint8_t v) {
                     if (v == 0xE0) { fk.gbFlashMode = 6; memset(fk.gbBuf, 0xFF, 128); memset(fk.gbBufCnt, 0, 128); return; }
                     if (v == 0x04) { fk.gbMapErase++; memset(fk.gbMap, 0xFF, 256); return; }
                     if (v == 0x40) { fk.gbUnprot++; fk.gbProt &= ~0x0003u; return; }
+                    if (v == 0x90 && fk.gbPre60Id) { fk.gbFlashMode = 8; return; }   /* 地図の場所の ID 読み（仮） */
                     fk.gbFlashBad++; return;
                 }
                 if (v == 0x60) { fk.gb60++; fk.gbPre60 = 1; return; }

@@ -646,6 +646,29 @@ static void t_gbmem_w2(void) {
       rc = mrp1c_read(&C, MRP1_SPACE_MAPOBS, 0, 34, ob, 0);
       CHECK(rc == 0 && ob[16] == 0x80 && ob[21] == 0x80 && ob[32] == 1, "観測：前置きを受け付けて状態を見せるチップなら、段 2 で違う値が見える（%02X）", ob[16]); }
     fk.gbPre60Show = 0;
+    /* 版 2（ステップ 2）：前置きのあとの ID 読み。書く・消す・保護を外す・保護をかけるは送らない。保護は変わらない */
+    gbmem_fresh(); gbmem_map_like_rico(); fk.gbProt = 0x0003; memcpy(before, fk.gbMap, 256);
+    { uint8_t ob[76]; uint8_t img2[0x400];
+      for (int i = 0; i < 0x400; i++) img2[i] = fk.rom[i * 0x400];
+      int bad0 = fk.gbFlashBad;
+      rc = mrp1c_read(&C, MRP1_SPACE_MAPOBS, 0, 76, ob, 0);
+      CHECK(rc == 0 && ob[33] == 2 && ob[74] == 1 && ob[75] == 1, "観測 2：読めて、戻ったあとはふだん、2 回の ID 読みは同じ（%d、%u、%u）", rc, ob[74], ob[75]);
+      CHECK(ob[42] == 0xC2 && ob[43] == 0x89, "観測 2：対照の ID 読みでメーカー・品番が見える");
+      CHECK(memcmp(ob + 50, ob + 34, 8) == 0, "観測 2：前置きのあとの 90 を知らないチップでは、ふだんの中身のまま");
+      CHECK(memcmp(before, fk.gbMap, 256) == 0 && fk.gbMapWrites == 0 && fk.gbMapErase == 0 && fk.gbUnprot == 0 && fk.gbTriggers == 0 && fk.gbProt == 0x0003,
+            "観測 2：地図・保護は変わらない。書く・消す・保護を外す命令は 0 回");
+      CHECK(fk.gbFlashBad - bad0 == 1, "観測 2：偽カートが知らない命令として数えたのは、前置きのあとの 90 の 1 回だけ（%d）", fk.gbFlashBad - bad0);
+      int same = 1; for (int i = 0; i < 0x400; i++) if (img2[i] != fk.rom[i * 0x400]) same = 0;
+      CHECK(same, "観測 2：本体も変わらない");
+      CHECK(fk.gbFlashMode == 0 && !fk.gbPre60 && !fk.gbMbcOff && !fk.gbMmcOn, "観測 2：終わったら元どおり"); }
+    /* 前置きのあとの ID 読みで地図の保護を見せるチップ：保護ありなら C2、なしなら 00 が見える */
+    for (int mp = 0; mp < 2; mp++) {
+        gbmem_fresh(); gbmem_map_like_rico(); fk.gbPre60Id = 1; fk.gbMapProt = mp;
+        uint8_t ob[76];
+        rc = mrp1c_read(&C, MRP1_SPACE_MAPOBS, 0, 76, ob, 0);
+        CHECK(rc == 0 && ob[52] == (mp ? 0xC2 : 0x00) && ob[50] == 0xC2 && ob[74] == 1 && ob[75] == 1, "観測 2：地図の保護 %s が前置きのあとの ID 読みで見える（%02X）", mp ? "あり" : "なし", ob[52]);
+    }
+    fk.gbPre60Id = 0; fk.gbMapProt = 0;
     /* GB メモリ以外・ID が違うカートでは命令を送らない */
     gbmem_fresh(); gbmem_map_like_rico(); fk.gbDevice = 0x88;
     { uint8_t ob[34]; rc = mrp1c_read(&C, MRP1_SPACE_MAPOBS, 0, 34, ob, 0);
