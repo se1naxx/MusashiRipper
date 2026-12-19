@@ -183,7 +183,7 @@ int mrp1c_write_flash(Mrp1Client *c, uint32_t start, const uint8_t *data, uint32
         if (cancelled(k)) { mrp1c_abort(c); return MRP1C_E_CANCELLED; }
         uint32_t blk = c->info.maxBlock ? c->info.maxBlock : MRP1_MAX_BLOCK;
         if (blk > 512) blk = 512;                         /* 4 ページまで（1 回の答えが遅くなりすぎないように） */
-        blk -= blk % MRP1_FLASH_PAGE;                     /* チビは 1 回に送れる量が少ない */
+        blk -= blk % MRP1_FLASH_PAGE;                     /* ポチは 1 回に送れる量が少ない */
         if (blk == 0) { mrp1c_abort(c); return MRP1_E_RANGE; }
         uint32_t n = len - done; if (n > blk) n = blk;
         p[0] = MRP1_SPACE_FLASH; wr32(p + 1, start + done);
@@ -222,7 +222,7 @@ int mrp1c_write_map(Mrp1Client *c, const uint8_t *data, uint32_t *mismatch) {
     for (int i = 0; i < 8; i++) c->flash.head[i] = 0;
     c->map.valid = 0;
     uint32_t blk = c->info.maxBlock ? c->info.maxBlock : MRP1_MAX_BLOCK;
-    if (blk < MRP1_MAPW_LEN) return MRP1_E_UNSUPPORTED;       /* チビ：128 バイトを 1 度に送れない */
+    if (blk < MRP1_MAPW_LEN) return MRP1_E_UNSUPPORTED;       /* ポチ：128 バイトを 1 度に送れない */
     p[0] = MRP1_SPACE_MAPW; p[1] = MRP1_MODE_WRITE; wr32(p + 2, MRP1_MAPW_LEN);
     int rc = mrp1c_call(c, MRP1_BEGIN, p, 6, mrp1c_timeouts.reply);
     if (rc != MRP1_OK) return rc;

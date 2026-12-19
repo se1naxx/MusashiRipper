@@ -21,10 +21,10 @@ static struct {
     uint16_t mism;
     uint8_t  flash;      /* 1：GB メモリのフラッシュに書いている（W1） */
 } ws;
-#ifndef MR_CHIBI
+#ifndef MR_POCHI
 static uint8_t ee_buf[256];   /* MBC7 の EEPROM（COMMIT までためる） */
 #else
-/* チビは RAM が足りないので、MBC7 は BEGIN で消して、WRITE のたびに語ごとに書いて照合する。
+/* ポチは RAM が足りないので、MBC7 は BEGIN で消して、WRITE のたびに語ごとに書いて照合する。
    途中でやめると EEPROM は消えたまま（書き戻しを最初からやり直せば直る）。 */
 static uint8_t ee_half;       /* 語の下位バイトを待っている（1 = 下位を持っている） */
 static uint8_t ee_lo;
@@ -699,8 +699,8 @@ uint8_t gb_begin_flash(uint32_t start, uint32_t len) {
     uint8_t rc = need_cart(); if (rc) return rc;
     ws.active = 0;
     if (gb_cart.mapper != MRP1_GB_GBMEM) return MRP1_E_UNSUPPORTED;
-#ifdef MR_CHIBI
-    return MRP1_E_UNSUPPORTED;   /* チビは 1 回に 64 バイトしか受け取れず、128 バイトのページを 1 度に書けない */
+#ifdef MR_POCHI
+    return MRP1_E_UNSUPPORTED;   /* ポチは 1 回に 64 バイトしか受け取れず、128 バイトのページを 1 度に書けない */
 #endif
     if (len == 0 || (start % MRP1_FLASH_PAGE) || (len % MRP1_FLASH_PAGE)) return MRP1_E_RANGE;
     if (start < MRP1_FLASH_MIN || start >= MRP1_FLASH_END || len > MRP1_FLASH_END - start) return MRP1_E_RANGE;
@@ -953,7 +953,7 @@ static uint8_t observe_map(uint32_t addr, uint16_t len, uint8_t *out) {
    /WP を元に戻す命令は分かっていないので送らない。電源を切れば戻る見込み（未確認）。 */
 static uint8_t observe_wp(uint32_t addr, uint16_t len, uint8_t *out) {
     if (gb_cart.mapper != MRP1_GB_GBMEM) return MRP1_E_UNSUPPORTED;
-#ifdef MR_CHIBI
+#ifdef MR_POCHI
     return MRP1_E_UNSUPPORTED;
 #endif
     if (addr != 0 || len != MRP1_WPOBS_LEN) return MRP1_E_RANGE;
@@ -1000,8 +1000,8 @@ uint8_t gb_begin(uint8_t space, uint8_t mode, uint32_t total) {
     if (space == MRP1_SPACE_MAPW) {                             /* 地図に足す（W2） */
         ws.active = 0;
         if (gb_cart.mapper != MRP1_GB_GBMEM) return MRP1_E_UNSUPPORTED;
-#ifdef MR_CHIBI
-        return MRP1_E_UNSUPPORTED;   /* チビは 1 回に 64 バイトしか受け取れず、128 バイトを 1 度に書けない */
+#ifdef MR_POCHI
+        return MRP1_E_UNSUPPORTED;   /* ポチは 1 回に 64 バイトしか受け取れず、128 バイトを 1 度に書けない */
 #endif
         if (total != MRP1_MAPW_LEN) return MRP1_E_RANGE;
         ws.active = 1; ws.flash = 2; ws.next = 0; ws.total = total; ws.mism = 0;
@@ -1014,7 +1014,7 @@ uint8_t gb_begin(uint8_t space, uint8_t mode, uint32_t total) {
         return MRP1_E_UNSUPPORTED;   /* たまごっち・HuC1・MMM01・GB メモリのセーブは、まだ書かない */
     if (total != gb_cart.saveSize) return MRP1_E_RANGE;
     ws.active = 1; ws.flash = 0; ws.next = 0; ws.total = total; ws.mism = 0;
-#ifndef MR_CHIBI
+#ifndef MR_POCHI
     if (gb_cart.mapper == MRP1_GB_MBC7) { for (uint16_t i = 0; i < 256; i++) ee_buf[i] = 0xFF; }
     else sram_open();
     if (gb_cart.mapper == MRP1_GB_HUC3) W(0x0000, 0x0A);   /* HuC3：書くときだけ「RAM 読み書き」（0xA）。時計（0xB〜0xD）・赤外線（0xE）は選ばない */
@@ -1041,7 +1041,7 @@ uint8_t gb_write(uint8_t space, uint32_t addr, const uint8_t *data, uint16_t len
     if (len > ws.total - addr) return MRP1_E_RANGE;
     uint16_t bad = 0;
     if (gb_cart.mapper == MRP1_GB_MBC7) {
-#ifndef MR_CHIBI
+#ifndef MR_POCHI
         for (uint16_t i = 0; i < len; i++) ee_buf[addr + i] = data[i];   /* COMMIT でまとめて書く */
 #else
         for (uint16_t i = 0; i < len; i++) {
@@ -1078,7 +1078,7 @@ uint8_t gb_commit(uint16_t *mismatch) {
     if (ws.next != ws.total) { gb_abort(); return MRP1_E_ORDER; }
     if (ws.flash) { ws.active = 0; ws.flash = 0; return MRP1_OK; }   /* ページごとに読み戻して比べ済み */
     uint16_t bad = ws.mism;
-#ifdef MR_CHIBI
+#ifdef MR_POCHI
     if (gb_cart.mapper == MRP1_GB_MBC7) {
         ee_simple(0x000);                       /* EWDS */
         if (!ee_ok && bad == 0) bad = 1;

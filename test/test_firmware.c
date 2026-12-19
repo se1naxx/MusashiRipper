@@ -76,8 +76,8 @@ static void t_hello(void) {
     bootUntil = 1500;   /* 起動に 1.5 秒かかる：その間の HELLO は聞こえない */
     int rc = mrp1c_hello(&C, 0);
     CHECK(rc == 0, "起動を待って HELLO が通る（%d）", rc);
-    #ifdef MR_CHIBI
-    CHECK(C.info.proto == 1 && C.info.maxBlock == 64, "チビ：proto %u maxBlock %u", C.info.proto, C.info.maxBlock);
+    #ifdef MR_POCHI
+    CHECK(C.info.proto == 1 && C.info.maxBlock == 64, "ポチ：proto %u maxBlock %u", C.info.proto, C.info.maxBlock);
 #else
     CHECK(C.info.proto == 1 && C.info.maxBlock == MRP1_MAX_BLOCK, "proto %u maxBlock %u", C.info.proto, C.info.maxBlock);
 #endif
@@ -345,7 +345,7 @@ static void t_unsupported(void) {
     CHECK(fk.busWrites == 0, "未対応のカートには一度も書かない（%u 回書いた）", fk.busWrites);
 }
 
-/* カートの電圧：普段は 3.3 V。GB を選んだときだけ 5 V、終わったら 3.3 V（チビの安全の決まり） */
+/* カートの電圧：普段は 3.3 V。GB を選んだときだけ 5 V、終わったら 3.3 V（ポチの安全の決まり） */
 static void t_power(void) {
     fk_make_rom(FK_MBC5, 0x1B, 0x05, 0x02, "POWER");
     Mrp1GbInfo gi;
@@ -422,9 +422,9 @@ static void t_gbmem_w1(void) {
 
     gbmem_fresh(); mrp1c_gb_info(&C, &gi);
     memcpy(img, fk.rom, 0x100000);
-#ifdef MR_CHIBI
+#ifdef MR_POCHI
     rc = mrp1c_write_flash(&C, 0x60000, data, 0x8000, &wr, &bad, 0);
-    CHECK(rc == MRP1_E_UNSUPPORTED && fk.gbTriggers == 0 && memcmp(img, fk.rom, 0x100000) == 0, "W1：チビは断る（%d）", rc);
+    CHECK(rc == MRP1_E_UNSUPPORTED && fk.gbTriggers == 0 && memcmp(img, fk.rom, 0x100000) == 0, "W1：ポチは断る（%d）", rc);
     return;
 #endif
     rc = mrp1c_write_flash(&C, 0x60000, data, 0x8000, &wr, &bad, 0);
@@ -568,9 +568,9 @@ static void t_gbmem_w2(void) {
     gbmem_fresh(); gbmem_map_like_rico(); fk.gbProt = 0x0003;
     memcpy(want, fk.gbMap, 128); want[6] = 0x00; want[7] = 0x0C; want[8] = 0x00;   /* 項目 2：テトリス（MBC なし、32 KB、ブロック 3） */
     memcpy(before, fk.gbMap, 256);
-#ifdef MR_CHIBI
+#ifdef MR_POCHI
     rc = mrp1c_write_map(&C, want, &bad);
-    CHECK(rc == MRP1_E_UNSUPPORTED && fk.gb60 == 0 && memcmp(before, fk.gbMap, 256) == 0, "W2：チビは断る（%d）", rc);
+    CHECK(rc == MRP1_E_UNSUPPORTED && fk.gb60 == 0 && memcmp(before, fk.gbMap, 256) == 0, "W2：ポチは断る（%d）", rc);
     return;
 #endif
     for (int i = 0; i < 0x400; i++) img[i] = fk.rom[i * 0x400];
@@ -777,7 +777,7 @@ static void t_gbmem(void) {
     /* 隠れた地図：ID が Macronix なら AA 55 77 を 2 回で読む。書く・消す命令は出さない */
     rc = mrp1c_read(&C, MRP1_SPACE_MAP, 0, 256, buf, 0);
     CHECK(rc == 0 && memcmp(buf, fk.gbMap, 256) == 0, "隠れた地図 256 バイトを読む（%d）", rc);
-    CHECK(fk.gb77 >= 2 && fk.gb77 % 2 == 0 && fk.gbFlashBad == 0 && fk.gbBadCmds == 0, "地図の命令は 2 回ずつ（チビは 64 バイトずつ読むので 8 回）、書く・消す命令は 0（%u、%u）", fk.gb77, fk.gbFlashBad);
+    CHECK(fk.gb77 >= 2 && fk.gb77 % 2 == 0 && fk.gbFlashBad == 0 && fk.gbBadCmds == 0, "地図の命令は 2 回ずつ（ポチは 64 バイトずつ読むので 8 回）、書く・消す命令は 0（%u、%u）", fk.gb77, fk.gbFlashBad);
     CHECK(fk.gbFlashMode == 0 && !fk.gbMbcOff && !fk.gbAll && !fk.gbMmcOn, "終わったら読む状態・MBC あり・メニューの地図・窓を閉じる");
     rc = mrp1c_read(&C, MRP1_SPACE_ROM, 0, 0x8000, buf, 0);
     CHECK(rc == 0 && memcmp(buf, fk.rom, 0x8000) == 0, "地図のあとも ROM がふつうに読める");

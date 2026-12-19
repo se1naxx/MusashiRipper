@@ -7,9 +7,9 @@
 #include "gb.h"
 #include "hal.h"
 
-/* 吸い出し機の側の大きさ。チビ（MR_CHIBI：RAM 512 バイトの小さいマイコン用）は小さくする。
+/* 吸い出し機の側の大きさ。ポチ（MR_POCHI：RAM 512 バイトの小さいマイコン用）は小さくする。
    PC 側は HELLO の「1 回の最大量」を見て合わせるので、どちらでも同じプラグインで話せる。 */
-#ifdef MR_CHIBI
+#ifdef MR_POCHI
 #define MR_PAYLOAD 96u    /* CART_INFO の答え（91 バイト）が入る大きさ */
 #define MR_BLOCK   64u
 #else
