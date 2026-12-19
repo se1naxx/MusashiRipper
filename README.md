@@ -49,12 +49,20 @@ MusashiRipper は、CheapDumperJP の基板を使います。基板の作り方�
 - カートを差す前に、ショートしていないか、カートの ROM のところに 5 V が来ているかを、テスターで確かめてください。
 - 吸い出し機はカートを傷めることがあります。大事なカートで試す前に、ほかのカートで動きを確かめてください。
 
-## ムサシリッパー・ポチ（準備中）
+## ムサシリッパー・ポチ（庭を走っています・休止中）
+
+> **ポチは今、庭を走っています（休止中）。**
+> GBxCart RW v1.3 は、etc_Plug-in のチビ（元のファームウェアのまま使う吸い出しプラグイン）で、吸い出しも GB メモリへの書き込みも時計も、もうできています。
+> なのでポチは、今は進めていません。下書きとテストは残してあるので、必要になったら呼び戻します。
+>
+> *Pochi is out playing in the yard (on hiatus).*
+> *Chibi, the dumping plugin in etc_Plug-in, already handles the GBxCart RW v1.3 with its original firmware: dumping, writing GB Memory cartridges, and reading cartridge clocks.*
+> *So Pochi is taking a break for now. The draft and its tests are still here, and we'll call Pochi back inside if we ever need it.*
 
 ポチは、RAM が 512 バイトくらいの小さいマイコンのための、小さい設定の MusashiRipper です（ポチは小さい犬の名前）。
 
 > **etc_Plug-in の「チビ」とは別のものです。** チビは、GBxCart RW v1.3 の元のファームウェア（L1）のまま使う MusashiGB の吸い出しプラグインで、実機で確かめてあります。
-> ポチは、GBxCart RW v1.3 に MusashiRipper を書き込む版で、まだ準備中です（2026-12-19 に、チビから名前を変えました）。
+> ポチは、GBxCart RW v1.3 に MusashiRipper を書き込む版です（2026-12-19 に、チビから名前を変えました）。実機では試していません。
 
 GBxCart RW v1.3 で動かすための下書きがあります（`firmware/src/board_gbxcart13.c`）。
 
@@ -124,7 +132,7 @@ sh test/run_tests.sh
 | `firmware/src/mrp1.c` | 通信層（MRP1：枠、CRC、seq、コマンド） |
 | `firmware/src/gb.c` | ゲームボーイのカート層 |
 | `firmware/src/board_cheapdumperjp.c` | CheapDumperJP 基板のハードウェア層と main |
-| `firmware/src/board_gbxcart13.c` | GBxCart RW v1.3（ポチ）のハードウェア層と main（下書き、未確認） |
+| `firmware/src/board_gbxcart13.c` | GBxCart RW v1.3（ポチ）のハードウェア層と main（下書き、未確認。休止中） |
 | `firmware/src/mrp1_defs.h` | MRP1 の決まり（PC 側と同じもの） |
 | `host/mrp1_client.c` | MRP1 の PC 側（MusashiGB のプラグインが使う） |
 | `test/` | 偽のカートと、PC 上のテスト（`test/avr_stub/` は基板ファイルの書き間違いを調べるための、にせの avr-libc） |
