@@ -1,5 +1,7 @@
 # MusashiRipper
 
+English below.
+
 MusashiRipper は、MusashiGB のための吸い出し機ファームウェアです。CheapDumperJP の基板（Arduino Mega 2560 Pro Mini）で動き、MusashiGB の吸い出しプラグインから、ゲームボーイのカートの ROM・セーブ・時計を扱います。
 
 **自分で持っているカートのバックアップと研究のための道具です。** 名前の「ムサシ」は、作者リコの愛犬の名前です。悪い使い方をしないでください。吸い出した ROM を人に配ったり、アップロードしたりしないでください。
@@ -152,3 +154,12 @@ The copyright holder does not consent to, and does not authorize, using the cont
 ## ライセンス
 
 ファームウェアと PC 側のコードは MIT（LICENSE）です。基板の回路図のクレジットは CREDITS.md にあります。
+
+---
+
+# MusashiRipper (English)
+
+Firmware for a DIY Game Boy cartridge dumper (CheapDumperJP board,
+Arduino Mega 2560 Pro Mini), used through the MusashiDumper plugin
+in etc_Plug-in. For backing up and studying cartridges you own only.
+Please do not distribute or upload dumped ROMs.
