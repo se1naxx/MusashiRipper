@@ -1,10 +1,10 @@
 /* SPDX-License-Identifier: MIT
  * Copyright (c) 2026 KuroiLoliko (MusashiGBProject)
  * MusashiRipper: MusashiGB の吸い出し機ファームウェア */
-/* board_gbxcart13.c — GBxCart RW v1.3（ATmega8515L）のハードウェア層と main。ムサシリッパー・チビ用。
+/* board_gbxcart13.c — GBxCart RW v1.3（ATmega8515L）のハードウェア層と main。ムサシリッパー・ポチ用。
  *
  * ★ まだ本体で試していない下書き。「仮」と書いた値は、本体が届いたら測って直す。
- * ★ GB 専用。チビを書き込んだ本体に GBA のカートを挿さないこと（5 V がかかって壊れるおそれ）。
+ * ★ GB 専用。ポチを書き込んだ本体に GBA のカートを挿さないこと（5 V がかかって壊れるおそれ）。
  *
  * ピンの配線は、公開されている v1.3 の基板データ（KiCad）のつながりから読んだもの
  * （insideGadgets の v1.3 を元にした作り直し版。ファームウェアのコードは見ていない）。
@@ -26,7 +26,7 @@
  *   CLK（PHI）           —                 つながっていない
  *
  * マイコン自身も、切り替えた電圧（VCC）で動く。
- * avr-libc だけを使う。RAM が 512 バイトなので、通信層は MR_CHIBI で作る。
+ * avr-libc だけを使う。RAM が 512 バイトなので、通信層は MR_POCHI で作る。
  */
 #ifndef F_CPU
 #define F_CPU 8000000UL      /* 仮：水晶の周波数は本体で確かめる（8 MHz の倍数であること） */
@@ -38,8 +38,8 @@
 #ifndef GBX13_BAUD
 #define GBX13_BAUD MRP1_BAUD /* 通信の速さ（MRP1 の決まり：500,000） */
 #endif
-#ifndef MR_CHIBI
-#error "GBxCart RW v1.3 は RAM が 512 バイト：-DMR_CHIBI で作ること"
+#ifndef MR_POCHI
+#error "GBxCart RW v1.3 は RAM が 512 バイト：-DMR_POCHI で作ること"
 #endif
 #if (F_CPU % (8UL * GBX13_BAUD)) != 0
 #error "F_CPU は 8 x GBX13_BAUD の倍数にする（誤差 0% で通信するため）"

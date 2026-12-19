@@ -3,7 +3,7 @@
  * MusashiRipper: MusashiGB の吸い出し機ファームウェア */
 /* hal.h — ハードウェア層。基板（リーダー）ごとにこの関数を用意する。
  *   board_cheapdumperjp.c：CheapDumperJP 基板（Arduino Mega 2560）
- *   board_gbxcart13.c    ：GBxCart RW v1.3（ATmega8515L、チビ）
+ *   board_gbxcart13.c    ：GBxCart RW v1.3（ATmega8515L、ポチ）
  *   test/fake_cart.c     ：PC 上のテスト用の偽のカート
  * カート層（gb.c）と通信層（mrp1.c）は、この関数だけを使う。
  */
